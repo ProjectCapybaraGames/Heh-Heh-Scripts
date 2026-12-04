@@ -1,4 +1,4 @@
--- HEH HEH MENU REBORN V36.3 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- HEH HEH MENU REBORN V36.32 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -622,7 +622,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -150, 1, 0)
 title.Position = UDim2.fromOffset(8, 0)
 title.BackgroundTransparency = 1
-title.Text = "REBORN V36.3  //  HEH HEH MENU"
+title.Text = "REBORN V36.32  //  HEH HEH MENU"
 title.Font = FONT
 title.TextSize = 20
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -630,12 +630,12 @@ title.TextColor3 = WHITE
 title.TextScaled = true
 do local c = Instance.new("UITextSizeConstraint") c.MaxTextSize, c.MinTextSize = 18, 9 c.Parent = title end
 title.Parent = bar
-title.Position = UDim2.fromOffset(56, 3)
-title.Size = UDim2.new(1, -226, 0, 22)
+title.Position = UDim2.fromOffset(46, 3)
+title.Size = UDim2.new(1, -216, 0, 22)
 do -- v36.1: emblem + credit line in the title bar
 local em = Instance.new("Frame")
 em.Position = UDim2.fromOffset(9, 6)
-em.Size = UDim2.fromOffset(40, 28)
+em.Size = UDim2.fromOffset(28, 28)
 acc(em)
 em.BorderSizePixel = 0
 em.Active = false
@@ -643,27 +643,29 @@ em.ZIndex = 3
 em.Parent = bar
 local inn = Instance.new("Frame")
 inn.Position = UDim2.fromOffset(2, 2)
-inn.Size = UDim2.fromOffset(36, 24)
+inn.Size = UDim2.fromOffset(24, 24)
 inn.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
 inn.BorderSizePixel = 0
 inn.Active = false
 inn.ZIndex = 4
 inn.Parent = em
-local lg = Instance.new("TextLabel") -- v36.4: logo is now "H&H"
-lg.Size = UDim2.fromScale(1, 1)
-lg.BackgroundTransparency = 1
-lg.Text = "H&H"
-lg.Font = FONT
-lg.TextSize = 14
-lg.TextScaled = true
-lg.TextColor3 = WHITE
-lg.Active = false
-lg.ZIndex = 5
-do local c = Instance.new("UITextSizeConstraint") c.MaxTextSize, c.MinTextSize = 15, 6 c.Parent = lg end
-lg.Parent = inn
+for r, row in ipairs({ "11110", "10001", "10001", "11110", "10100", "10010", "10001" }) do
+for c = 1, 5 do
+if string.sub(row, c, c) == "1" then
+local px = Instance.new("Frame")
+px.Position = UDim2.fromOffset(4 + (c - 1) * 3, 2 + (r - 1) * 3)
+px.Size = UDim2.fromOffset(3, 3)
+if c == 1 then acc(px) else px.BackgroundColor3 = WHITE end
+px.BorderSizePixel = 0
+px.Active = false
+px.ZIndex = 5
+px.Parent = inn
+end
+end
+end
 local sub = Instance.new("TextLabel")
-sub.Position = UDim2.fromOffset(56, 25)
-sub.Size = UDim2.new(1, -226, 0, 12)
+sub.Position = UDim2.fromOffset(46, 25)
+sub.Size = UDim2.new(1, -216, 0, 12)
 sub.BackgroundTransparency = 1
 sub.Font = FONT
 sub.TextSize = 11
@@ -950,6 +952,7 @@ local tp = Instance.new("UIPadding")
 tp.PaddingLeft = UDim.new(0, 12)
 tp.PaddingRight = UDim.new(0, 18)
 tp.Parent = b
+MOB.unpad(b, 12, 18) -- v36.32: shine / bevel frames now cover the whole tab (the padding used to shrink them)
 local ar = Instance.new("TextLabel")
 ar.Name = "TabArrow"
 ar.AnchorPoint = Vector2.new(1, 0.5)
@@ -1244,7 +1247,7 @@ f.BackgroundTransparency = 0.35
 f.BorderSizePixel = 0
 f.Active = false
 f.ZIndex = b.ZIndex + 3
-f.Parent = b
+f.Parent = b:FindFirstChild("Deco") or b
 TS:Create(f, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
 Debris:AddItem(f, 0.35)
 end
@@ -1372,7 +1375,7 @@ hh.Size = UDim2.fromOffset(46, 46)
 hh.Position = UDim2.fromOffset(10, 10)
 acc(hh)
 hh.BorderSizePixel = 0
-hh.Text = "H&H"
+hh.Text = "HH"
 hh.Font = FONT
 hh.TextSize = 22
 hh.TextColor3 = WHITE
@@ -11234,7 +11237,7 @@ end
 end)
 end)
 addAction(trollP, "Say Menu Credit In Chat", function()
-MOB.sendChat("HEH HEH MENU REBORN V36.3 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V36.32 LOADED - Creator: " .. MOB.CREATOR)
 end)
 end)()
 ;(function()
@@ -19542,7 +19545,7 @@ if c:IsA("TextButton") then table.insert(names, c.Text) end
 end
 addHeader(settingsP, "ABOUT")
 MOB.regCredit(addLabel(settingsP, MOB.CREDIT), true)
-addLabel(settingsP, "Heh Heh Menu REBORN V36.3 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
+addLabel(settingsP, "Heh Heh Menu REBORN V36.32 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
 end)
 do -- v36.3 loader helpers: pixel shutters + text scramble
 function MOB.shutterMake(parent, color, startScale)
@@ -19715,7 +19718,7 @@ gB.Parent.Position = UDim2.fromOffset(200, 110)
 end
 end)
 local sc3 = mkText("Menu", 200, 110, 400, 70, Enum.TextXAlignment.Center, 64, WHITE)
-local sc4 = mkText("Heh Heh Menu REBORN V36.3", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
+local sc4 = mkText("Heh Heh Menu REBORN V36.32", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
 local sc5 = mkText("Welcome, " .. tostring((game:GetService("Players").LocalPlayer or {}).Name or "Player"), 200, 205, 400, 30, Enum.TextXAlignment.Center, 24, accent)
 local tagF = Instance.new("Frame") -- v36: REBORN stamp that slams onto the logo
 tagF.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -19756,7 +19759,7 @@ tvt.Size = UDim2.fromScale(1, 1)
 tvt.BackgroundTransparency = 1
 tvt.Font = FONT
 tvt.TextSize = 20
-tvt.Text = "V36.3"
+tvt.Text = "V36.32"
 tvt.TextColor3 = BLACK
 tvt.ZIndex = 7
 tvt.Parent = tagV
@@ -19937,7 +19940,7 @@ verL.Font = FONT
 verL.TextSize = 14
 verL.TextXAlignment = Enum.TextXAlignment.Right
 verL.TextColor3 = accent
-verL.Text = "REBORN V36.3  //  PC"
+verL.Text = "REBORN V36.32  //  PC"
 verL.ZIndex = 5
 verL.Parent = bgf
 MOB.verL = verL
@@ -20097,7 +20100,7 @@ local a = (i / 8) * math.pi * 2
 f.Position = UDim2.new(0.5, math.cos(a) * 14 - 205, 0.72, math.sin(a) * 14)
 f.BackgroundTransparency = ((sp0 * 8 - i) % 8) / 8
 end
-if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V36.3  //  PC  //  T+%.1fs", os.clock() - t0) end
+if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V36.32  //  PC  //  T+%.1fs", os.clock() - t0) end
 end)
 local ot = 0
 lbind(RunService.RenderStepped, function(dt)
@@ -20272,14 +20275,14 @@ table.insert(logLines, t)
 if #logLines > 5 then table.remove(logLines, 1) end
 logL.Text = table.concat(logLines, "\n")
 end
-logLine("[..] booting Heh Heh Menu REBORN V36.3")
+logLine("[..] booting Heh Heh Menu REBORN V36.32")
 task.spawn(function()
 local stages = {
 { "Forging blocks...", 0.25, "[OK] block engine online" },
 { "Stacking tabs...", 0.55, "[OK] tabs assembled" },
 { "Painting REBORN theme...", 0.8, "[OK] theme + saves loaded" },
 { "Final touches...", 0.95, "[OK] hotkeys armed" },
-{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.3 ready" },
+{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.32 ready" },
 }
 local stageWaits = { 1.3, 1.3, 1.3, 1.0, 0.4 } -- v35.1: bar finishes at 6.4s, exit adds ~1.1s = 7.5s total
 for si, stage in ipairs(stages) do
@@ -20372,7 +20375,7 @@ Scale = MOB.fit(),
 task.spawn(function()
 task.wait(0.5)
 if not unloaded and MOB.sendChat then
-MOB.sendChat("HEH HEH MENU REBORN V36.3 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V36.32 LOADED - Creator: " .. MOB.CREATOR)
 end
 end)
 end)
