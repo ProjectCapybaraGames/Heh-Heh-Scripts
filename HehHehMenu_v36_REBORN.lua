@@ -630,12 +630,12 @@ title.TextColor3 = WHITE
 title.TextScaled = true
 do local c = Instance.new("UITextSizeConstraint") c.MaxTextSize, c.MinTextSize = 18, 9 c.Parent = title end
 title.Parent = bar
-title.Position = UDim2.fromOffset(46, 3)
-title.Size = UDim2.new(1, -200, 0, 22)
+title.Position = UDim2.fromOffset(56, 3)
+title.Size = UDim2.new(1, -226, 0, 22)
 do -- v36.1: emblem + credit line in the title bar
 local em = Instance.new("Frame")
 em.Position = UDim2.fromOffset(9, 6)
-em.Size = UDim2.fromOffset(28, 28)
+em.Size = UDim2.fromOffset(40, 28)
 acc(em)
 em.BorderSizePixel = 0
 em.Active = false
@@ -643,29 +643,27 @@ em.ZIndex = 3
 em.Parent = bar
 local inn = Instance.new("Frame")
 inn.Position = UDim2.fromOffset(2, 2)
-inn.Size = UDim2.fromOffset(24, 24)
+inn.Size = UDim2.fromOffset(36, 24)
 inn.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
 inn.BorderSizePixel = 0
 inn.Active = false
 inn.ZIndex = 4
 inn.Parent = em
-for r, row in ipairs({ "11110", "10001", "10001", "11110", "10100", "10010", "10001" }) do
-for c = 1, 5 do
-if string.sub(row, c, c) == "1" then
-local px = Instance.new("Frame")
-px.Position = UDim2.fromOffset(4 + (c - 1) * 3, 2 + (r - 1) * 3)
-px.Size = UDim2.fromOffset(3, 3)
-if c == 1 then acc(px) else px.BackgroundColor3 = WHITE end
-px.BorderSizePixel = 0
-px.Active = false
-px.ZIndex = 5
-px.Parent = inn
-end
-end
-end
+local lg = Instance.new("TextLabel") -- v36.4: logo is now "H&H"
+lg.Size = UDim2.fromScale(1, 1)
+lg.BackgroundTransparency = 1
+lg.Text = "H&H"
+lg.Font = FONT
+lg.TextSize = 14
+lg.TextScaled = true
+lg.TextColor3 = WHITE
+lg.Active = false
+lg.ZIndex = 5
+do local c = Instance.new("UITextSizeConstraint") c.MaxTextSize, c.MinTextSize = 15, 6 c.Parent = lg end
+lg.Parent = inn
 local sub = Instance.new("TextLabel")
-sub.Position = UDim2.fromOffset(46, 25)
-sub.Size = UDim2.new(1, -200, 0, 12)
+sub.Position = UDim2.fromOffset(56, 25)
+sub.Size = UDim2.new(1, -226, 0, 12)
 sub.BackgroundTransparency = 1
 sub.Font = FONT
 sub.TextSize = 11
@@ -692,9 +690,11 @@ return b
 end
 local minBtn = barBtn("-", -70, OFF)
 local closeBtn = barBtn("X", -36, Color3.fromRGB(200, 30, 30))
-MOB.findBtn = barBtn("FIND", -124, OFF)
-MOB.findBtn.Size = UDim2.fromOffset(48, 30)
-MOB.findBtn.TextSize = 14
+MOB.findBtn = barBtn("SEARCH", -144, OFF)
+MOB.findBtn.Size = UDim2.fromOffset(68, 30)
+MOB.findBtn.TextSize = 13
+MOB.findBtn.TextScaled = true
+do local c = Instance.new("UITextSizeConstraint") c.MaxTextSize, c.MinTextSize = 13, 7 c.Parent = MOB.findBtn end
 do -- v36 REBORN window dressing (all blocky, all theme-aware)
 bar.ClipsDescendants = true
 for k = 0, -1 do -- (slanted hazard stripes removed: flat bar)
@@ -886,7 +886,7 @@ MOB.search.Position = UDim2.fromOffset(124, 4)
 MOB.search.Size = UDim2.new(1, -128, 0, 30)
 MOB.search.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
 MOB.search.BorderSizePixel = 0
-MOB.search.PlaceholderText = "> search mods in this tab..."
+MOB.search.PlaceholderText = "> search everything in the menu..."
 MOB.search.Text = ""
 MOB.search.ClearTextOnFocus = false
 MOB.search.Font = FONT
@@ -1106,7 +1106,7 @@ local o = accented[i]
 if o.Parent then o.BackgroundColor3 = c else table.remove(accented, i) end
 end
 if tabButtons[currentTab] then tabButtons[currentTab].BackgroundColor3 = c end
-if MOB.findBtn and MOB.searchOn then MOB.findBtn.BackgroundColor3 = c end -- v36.3 fix: FIND kept the old colour
+if MOB.findBtn and MOB.searchOn then MOB.findBtn.BackgroundColor3 = c end -- v36.3 fix: SEARCH kept the old colour
 for _, sp in pairs(pages) do sp.ScrollBarImageColor3 = c end
 end
 local function setBorder(c)
@@ -1372,7 +1372,7 @@ hh.Size = UDim2.fromOffset(46, 46)
 hh.Position = UDim2.fromOffset(10, 10)
 acc(hh)
 hh.BorderSizePixel = 0
-hh.Text = "HH"
+hh.Text = "H&H"
 hh.Font = FONT
 hh.TextSize = 22
 hh.TextColor3 = WHITE
@@ -1437,52 +1437,181 @@ if not gp and MOB.ready and i.KeyCode == Enum.KeyCode.RightShift then MOB.setMen
 end)
 do
 local box = MOB.search
+-- v36.4 SEARCH: looks through EVERYTHING in the menu (every tab: buttons, toggles, steppers, dropdowns, labels, boxes), not just the open tab.
+-- Matches show up as a list "TAB > item"; tapping one opens that tab, scrolls to the item and flashes it.
+local res = Instance.new("ScrollingFrame")
+res.Name = "HH_SearchResults"
+res.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+res.BorderSizePixel = 0
+res.ScrollBarThickness = 8
+res.ScrollBarImageColor3 = ACCENT
+res.AutomaticCanvasSize = Enum.AutomaticSize.Y
+res.CanvasSize = UDim2.new()
+res.ZIndex = 20
+res.Visible = false
+res.Parent = body
+block(res, 2)
+do
+local rp = Instance.new("UIPadding")
+rp.PaddingTop, rp.PaddingLeft, rp.PaddingBottom = UDim.new(0, 4), UDim.new(0, 4), UDim.new(0, 4)
+rp.Parent = res
+local rl = Instance.new("UIListLayout")
+rl.Padding = UDim.new(0, 4)
+rl.SortOrder = Enum.SortOrder.LayoutOrder
+rl.Parent = res
+end
+MOB.results = res
+MOB.layoutPage(res)
 MOB.empty = Instance.new("TextLabel")
-MOB.empty.Position = UDim2.fromOffset(124, 56)
+MOB.empty.Position = UDim2.fromOffset(124, 60)
 MOB.empty.Size = UDim2.new(1, -128, 0, 26)
 MOB.empty.BackgroundTransparency = 1
 MOB.empty.Font = FONT
 MOB.empty.TextSize = 16
 MOB.empty.TextColor3 = Color3.fromRGB(160, 160, 170)
-MOB.empty.Text = "No mods match that search"
-MOB.empty.ZIndex = 4
+MOB.empty.Text = "Nothing in the menu matches that"
+MOB.empty.ZIndex = 25
 MOB.empty.Visible = false
 MOB.empty.Parent = body
-local function applyFilter()
+local function esc(t) return (string.gsub(string.gsub(string.gsub(t, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")) end
+local function tidy(t) -- single line, no ": ON" / ": OFF" tail
+t = string.gsub(t, "%s+", " ")
+t = string.gsub(t, ": [OoNnFf][NnFf]?[Ff]?$", "")
+t = string.gsub(t, "^%s+", "")
+t = string.gsub(t, "%s+$", "")
+if #t > 70 then t = string.sub(t, 1, 67) .. "..." end
+return t
+end
+local function flash(row)
+if not (row and row.Parent) then return end
+local hl = Instance.new("Frame")
+hl.Size = UDim2.fromScale(1, 1)
+hl.BackgroundTransparency = 1
+hl.BorderSizePixel = 0
+hl.Active = false
+hl.ZIndex = 50
+local st = Instance.new("UIStroke")
+st.Color = WHITE
+st.Thickness = 3
+st.Parent = hl
+hl.Parent = row
+MOB.TS:Create(st, TweenInfo.new(1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency = 1 }):Play()
+Debris:AddItem(hl, 1.5)
+end
+local function jump(tabName, row)
+selectTab(tabName) -- also clears the search box and hides the results
+if not row then return end
+task.delay(0.15, function()
+local p = pages[tabName]
+if not (p and row.Parent) then return end
+local k = main:FindFirstChildOfClass("UIScale")
+k = k and k.Scale or 1
+local y = (row.AbsolutePosition.Y - p.AbsolutePosition.Y) / k + p.CanvasPosition.Y - 8
+p.CanvasPosition = Vector2.new(0, math.max(0, y))
+flash(row)
+end)
+end
+local function tabList() -- visible tabs, top to bottom
+local list = {}
+for n, b in pairs(tabButtons) do
+if b.Parent and b.Visible and pages[n] then table.insert(list, { n = n, y = b.AbsolutePosition.Y, o = b.LayoutOrder }) end
+end
+table.sort(list, function(a, b)
+if a.o ~= b.o then return a.o < b.o end
+if a.y ~= b.y then return a.y < b.y end
+return a.n < b.n
+end)
+return list
+end
+local token = 0
+local function runSearch()
+for _, c in ipairs(res:GetChildren()) do
+if c:IsA("GuiObject") then c:Destroy() end
+end
 local q = string.lower(box.Text or "")
-local p = pages[currentTab]
-if not p then return end
-MOB.hits = 0
-for _, c in ipairs(p:GetChildren()) do
-if c:IsA("GuiObject") then
-local sTxt, hdr = c:GetAttribute("S"), c:GetAttribute("H")
-if sTxt or hdr then
-local show = (q == "") or (sTxt ~= nil and string.find(sTxt, q, 1, true) ~= nil)
-if show and sTxt and q ~= "" then MOB.hits += 1 end
-if show then
-if c:GetAttribute("SHid") then
-c.Visible = true
-c:SetAttribute("SHid", nil)
+q = string.gsub(q, "^%s+", "")
+q = string.gsub(q, "%s+$", "")
+if q == "" then
+res.Visible = false
+MOB.empty.Visible = false
+return
 end
-elseif c.Visible then
-c.Visible = false
-c:SetAttribute("SHid", true)
+local words = {}
+for w in string.gmatch(q, "%S+") do table.insert(words, w) end
+local function hit(low)
+for _, w in ipairs(words) do
+if not string.find(low, w, 1, true) then return false end
+end
+return true
+end
+local hex = string.format("rgb(%d,%d,%d)", math.floor(ACCENT.R * 255), math.floor(ACCENT.G * 255), math.floor(ACCENT.B * 255))
+local found, CAP = 0, 80
+local function add(tabName, label, row)
+if found >= CAP then return end
+found += 1
+local b = Instance.new("TextButton")
+b.Size = UDim2.new(1, -12, 0, 30)
+b.BackgroundColor3 = OFF
+b.BorderSizePixel = 0
+b.Font = FONT
+b.TextSize = 14
+b.RichText = true
+b.TextColor3 = WHITE
+b.TextXAlignment = Enum.TextXAlignment.Left
+b.TextTruncate = Enum.TextTruncate.AtEnd
+b.Text = '<font color="' .. hex .. '">' .. esc(string.upper(tabName)) .. '</font>  >  ' .. esc(label)
+b.LayoutOrder = found
+local pd = Instance.new("UIPadding")
+pd.PaddingLeft, pd.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
+pd.Parent = b
+b.Parent = res
+block(b, 2)
+b.MouseEnter:Connect(function() sfx("hover") end)
+b.Activated:Connect(function() sfx("click") jump(tabName, row) end)
+end
+for _, t in ipairs(tabList()) do
+local page, seen = pages[t.n], {}
+if hit(string.lower(t.n)) then add(t.n, "(open this tab)", nil) end
+for _, d in ipairs(page:GetDescendants()) do
+if found >= CAP then break end
+if (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) and d.Name ~= "TabArrow" then
+local row = d
+while row and row.Parent ~= page do row = row.Parent end
+if row and row:IsA("GuiObject") and row.Visible and not seen[row] then
+local raw = d.Text or ""
+if #raw < 2 and d:IsA("TextBox") then raw = d.PlaceholderText or "" end
+if #raw >= 2 and hit(string.lower(raw)) then
+seen[row] = true
+add(t.n, tidy(raw), row)
+elseif d:IsA("TextBox") and d.PlaceholderText ~= "" and hit(string.lower(d.PlaceholderText)) then
+seen[row] = true
+add(t.n, tidy(d.PlaceholderText), row)
 end
 end
 end
 end
-MOB.empty.Visible = (q ~= "" and MOB.hits == 0)
 end
-box:GetPropertyChangedSignal("Text"):Connect(applyFilter)
+res.CanvasPosition = Vector2.zero
+res.Visible = true
+MOB.empty.Visible = (found == 0)
+res.Visible = (found > 0)
+end
+box:GetPropertyChangedSignal("Text"):Connect(function()
+token += 1
+local my = token
+task.delay(0.12, function() if my == token then runSearch() end end)
+end)
 function MOB.clearSearch()
+token += 1
 if box.Text ~= "" then box.Text = "" end
-applyFilter()
+runSearch()
 end
 MOB.findBtn.Activated:Connect(function()
 sfx("tab")
 MOB.searchOn = not MOB.searchOn
 box.Visible = MOB.searchOn
 for _, pg in pairs(pages) do MOB.layoutPage(pg) end
+MOB.layoutPage(res)
 if MOB.searchOn then
 box:CaptureFocus()
 else
@@ -1583,12 +1712,35 @@ main:GetPropertyChangedSignal("Visible"):Connect(sync)
 ms:GetPropertyChangedSignal("Scale"):Connect(sync)
 sync()
 end
+do -- v36.4: every on-screen HUD piece (fly pad, quick buttons, speed HUD, prompts, mini HUD) now auto scales with the screen too
+local SKIP = { HH_Shadow = true, HH_Toasts = true }
+local function hudS() return math.clamp(MOB.fit() / 1.4, 0.6, 1.8) end -- a 1080p screen = 1.0
+local function hook(o)
+if not o:IsA("GuiObject") or o == main or o == hh or SKIP[o.Name] then return end
+if o.Size.X.Scale ~= 0 or o.Size.Y.Scale ~= 0 then return end -- full-screen overlays stay as they are
+if o:FindFirstChild("HH_AutoScale") then return end
+local u = Instance.new("UIScale")
+u.Name = "HH_AutoScale"
+u.Scale = hudS()
+u.Parent = o
+end
+function MOB.hudFit()
+local k = hudS()
+for _, o in ipairs(gui:GetChildren()) do
+local u = o:FindFirstChild("HH_AutoScale")
+if u and u:IsA("UIScale") then u.Scale = k end
+end
+end
+for _, o in ipairs(gui:GetChildren()) do pcall(hook, o) end
+gui.ChildAdded:Connect(function(o) task.defer(function() pcall(hook, o) end) end)
+end
 local mk, busyUntil = 0, 0
 local function refit()
 if os.clock() < busyUntil then return end
 ms.Scale = MOB.fit()
 if MOB.onFit then MOB.onFit(ms.Scale) end
 if MOB.hhFit then MOB.hhFit(ms.Scale) end
+if MOB.hudFit then MOB.hudFit() end
 end
 local function watchCam()
 local cam = workspace.CurrentCamera
@@ -1597,7 +1749,8 @@ end
 watchCam()
 workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() watchCam() refit() end)
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit) -- also fires on rotate / resize when the camera signal doesn't
-MOB.forceFit = function() ms.Scale = MOB.fit() if MOB.onFit then MOB.onFit(ms.Scale) end if MOB.hhFit then MOB.hhFit(ms.Scale) end end
+MOB.forceFit = function() ms.Scale = MOB.fit() if MOB.onFit then MOB.onFit(ms.Scale) end if MOB.hhFit then MOB.hhFit(ms.Scale) end
+if MOB.hudFit then MOB.hudFit() end end
 function MOB.openFx() -- v36.3: pixel burst off the edges, a scan sweep and a border pulse
 if not MOB.fxOn then return end
 local W, H = DESIGN_W, DESIGN_H
