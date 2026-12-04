@@ -4557,6 +4557,73 @@ local farT = addToggle(visualP, "Orbit Link: Far Above (parts under real body)",
 farT.set(true)
 addLabel(visualP, "Ghost: your real avatar is parked far UP in the sky (set the distance, then toggle Ghost on) and you control a local-only clone where you were. Other players can't see the clone and your camera stays put. Anything the game does to your real body happens at the parked spot, not at the clone. Fling needs Ghost off. GHOST SYNC: near a ProximityPrompt a button appears at the bottom (tap it or press its key) and your real body hops over to trigger it; Ghost Touch Sync (auto-on) hops your real body onto pickups near the clone so you collect them; Part Orbit: your real body hangs high above the clone (Ghost Distance, default 2000 studs) and follows it up and down, so the parts orbit under it and it looks like an orbit around the clone; turn off 'Orbit Link: Far Above' to make the real body follow right at the clone instead (more reliable physics ownership). While the real body visits or follows, other players can see it there.")
 end
+do -- v36.1: SHIFT LOCK FIX (mouse no longer stays stuck in the centre after you un-shiftlock)
+local ctrl
+local function getCtrl() -- Roblox's own mouse-lock controller, so we always know if shift lock is REALLY on
+if ctrl then return ctrl end
+pcall(function()
+local ps = player:FindFirstChild("PlayerScripts")
+local pm = ps and ps:FindFirstChild("PlayerModule")
+if pm then
+local cams = require(pm):GetCameras()
+ctrl = cams and cams.activeMouseLockController
+end
+end)
+return ctrl
+end
+local function shiftLockOn() -- true / false, or nil when it can't be read
+local c = getCtrl()
+if c and c.GetIsMouseLocked then
+local ok, v = pcall(function() return c:GetIsMouseLocked() end)
+if ok then return v and true or false end
+end
+return nil
+end
+local function legitLock() -- first person, freecam or a right-mouse drag are allowed to lock the mouse
+if freecamOn then return true end
+if UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return true end
+if player.CameraMode == Enum.CameraMode.LockFirstPerson then return true end
+local cam = workspace.CurrentCamera
+if cam and cam.CameraType == Enum.CameraType.Custom and (cam.Focus.Position - cam.CFrame.Position).Magnitude < 1.2 then return true end
+return false
+end
+function MOB.fixMouse()
+UIS.MouseBehavior = Enum.MouseBehavior.Default
+pcall(function() if string.find(string.lower(mouse.Icon), "mouselock") then mouse.Icon = "" end end)
+end
+local lastToggle, stuckSince, released = -100, nil, false
+task.spawn(function() -- listen for the shift lock toggle so we know the exact moment you un-shiftlock
+local c
+for _ = 1, 40 do
+c = getCtrl()
+if c then break end
+task.wait(0.5)
+end
+if not c then return end
+local ok, ev = pcall(function() return c:GetBindableToggleEvent() end)
+if ok and ev then ev:Connect(function() lastToggle = os.clock() released = false end) end
+end)
+UIS.InputBegan:Connect(function(i) -- the shift keys / lock button can also be used without the event firing
+if i.KeyCode == Enum.KeyCode.LeftShift or i.KeyCode == Enum.KeyCode.RightShift then lastToggle = os.clock() released = false end
+end)
+pcall(function() RunService:UnbindFromRenderStep("HH_ShiftLockFix") end)
+RunService:BindToRenderStep("HH_ShiftLockFix", Enum.RenderPriority.Camera.Value + 2, function()
+if unloaded then return end
+if UIS.MouseBehavior ~= Enum.MouseBehavior.LockCenter then stuckSince, released = nil, false return end
+local sl = shiftLockOn()
+if sl == true or legitLock() then stuckSince = nil return end -- shift lock really is on: leave it alone
+local now = os.clock()
+stuckSince = stuckSince or now
+local afterToggle = sl == false and now - lastToggle < 3 and now - stuckSince > 0.12 -- let Roblox restore it first, then step in
+local menuOpen = main.Visible and now - stuckSince > 0.75 -- the menu needs a free cursor
+if (afterToggle or menuOpen) and not released then
+released = true
+MOB.fixMouse()
+end
+end)
+table.insert(shutdownHooks, function() pcall(function() RunService:UnbindFromRenderStep("HH_ShiftLockFix") end) end)
+addAction(settingsP, "Fix Stuck Mouse (Shift Lock glitch)", function() MOB.fixMouse() sfx("confirm") end)
+end
 do -- Freecam
 local fc = { speed = 1, yaw = 0, pitch = 0, pos = Vector3.zero }
 local conn, inConn, sv
