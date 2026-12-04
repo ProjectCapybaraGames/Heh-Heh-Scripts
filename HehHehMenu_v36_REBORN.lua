@@ -1042,6 +1042,7 @@ local animP = newTab("Anims")
 local execP = newTab("Exec")
 local gamesP = newTab("Games")
 local extraP = newTab("Extra")
+MOB.profileP = newTab("Profile Manager") -- v36.32: second from the bottom
 local settingsP = newTab("Settings")
 local THEMES = {
 { "Red", Color3.fromRGB(230, 40, 40) },
@@ -1860,6 +1861,112 @@ b.MouseEnter:Connect(function() sfx("hover") end)
 if not silent then b.Activated:Connect(function() sfx("click") end) end
 return b
 end
+-- v36.32 PROFILE MANAGER: every switch + stepper in the menu registers here; 3 profiles hold their values.
+-- Auto save writes changes into the ACTIVE profile, clicking a profile loads it, and the active profile loads again on join.
+MOB.PM = { auto = store.get("pmAuto", true), active = store.get("pmActive", 1), regs = {}, order = {}, names = {}, data = {}, dirty = {}, loading = false, open = true, tok = 0 }
+do
+local PM = MOB.PM
+if type(PM.active) ~= "number" or PM.active < 1 or PM.active > 3 then PM.active = 1 end
+local SKIP_TABS = { ["Settings"] = true, ["Profile Manager"] = true }
+local function tabOf(p)
+for n, pg in pairs(pages) do
+if pg == p then return n end
+end
+return nil
+end
+function PM.reg(page, kind, name, getFn, applyFn, default)
+if not PM.open then return nil end -- only widgets built during start-up are part of a profile
+local tn = tabOf(page)
+if not tn or SKIP_TABS[tn] then return nil end
+local base = tn .. ":" .. kind .. ":" .. name
+PM.names[base] = (PM.names[base] or 0) + 1
+local id = PM.names[base] == 1 and base or (base .. "#" .. PM.names[base])
+local reg = { id = id, kind = kind, get = getFn, apply = applyFn, default = default }
+PM.regs[id] = reg
+table.insert(PM.order, reg)
+return reg
+end
+function PM.prof(n)
+if not PM.data[n] then
+local d = store.get("pm_p" .. n, {})
+if type(d) ~= "table" then d = {} end
+PM.data[n] = d
+end
+return PM.data[n]
+end
+function PM.refresh() end
+function PM.flush()
+for n in pairs(PM.dirty) do store.set("pm_p" .. n, PM.prof(n)) end
+PM.dirty = {}
+PM.refresh()
+end
+function PM.put(reg, v)
+if not reg or PM.open or PM.loading or unloaded or not PM.auto then return end
+PM.prof(PM.active)[reg.id] = v
+PM.dirty[PM.active] = true
+PM.tok += 1
+local my = PM.tok
+task.delay(0.6, function() if my == PM.tok then PM.flush() end end)
+end
+function PM.saveNow()
+local d = PM.prof(PM.active)
+local n = 0
+for _, reg in ipairs(PM.order) do
+local ok, v = pcall(reg.get)
+if ok and v ~= nil then d[reg.id] = v n += 1 end
+end
+PM.dirty[PM.active] = true
+PM.flush()
+return n
+end
+function PM.clear(n)
+PM.data[n] = {}
+PM.dirty[n] = true
+PM.flush()
+end
+function PM.load(n, full) -- full = a profile click: anything the profile has not saved goes back to its default
+if PM.busy then return end
+PM.busy = true
+PM.loading = true
+local d = PM.prof(n)
+local applied = 0
+for pass = 1, 2 do -- steppers first, then the switches
+for _, reg in ipairs(PM.order) do
+if (pass == 1) == (reg.kind ~= "t") then
+local v = d[reg.id]
+if v == nil and full then v = reg.default end
+if v ~= nil and not unloaded then
+local ok, cur = pcall(reg.get)
+if not ok or cur ~= v then
+if pcall(reg.apply, v) then applied += 1 end
+if applied % 6 == 0 then task.wait() end
+end
+end
+end
+end
+end
+PM.loading = false
+PM.busy = false
+if MOB.toast and not unloaded then MOB.toast("Profile " .. n .. " loaded (" .. applied .. " changed)", Color3.fromRGB(150, 220, 255)) end
+PM.refresh()
+end
+function PM.switch(n)
+if PM.busy then return end
+PM.flush()
+PM.active = n
+store.set("pmActive", n)
+PM.refresh()
+task.spawn(function()
+pcall(PM.load, n, true)
+PM.loading, PM.busy = false, false
+end)
+end
+function PM.boot() -- on join: bring the active profile's saved values back
+local d = PM.prof(PM.active)
+if next(d) then PM.load(PM.active, false) end
+end
+table.insert(shutdownHooks, function() pcall(PM.flush) end)
+end
 local activeToggles = {}
 local function addToggle(page, name, onFn, offFn)
 local GS = MOB.GS
@@ -1919,6 +2026,7 @@ return
 end
 end
 if t.gs then GS.put(t.gs, t.on) end
+if t.pm then MOB.PM.put(t.pm, t.on) end
 if MOB.toggleFx then pcall(MOB.toggleFx, page, name, state) end
 end
 btn.Activated:Connect(function()
@@ -1932,6 +2040,7 @@ end)
 t.set = function(state)
 if t.on ~= state then apply(state) end
 end
+t.pm = MOB.PM.reg(page, "t", name, function() return t.on end, function(v) t.set(v and true or false) end, false)
 if GS.key and page == GS.page then
 t.gs = GS.add({ key = GS.key, id = GS.id("t", name), kind = "t" }, function(v) t.set(v and true or false) end)
 end
@@ -2074,6 +2183,7 @@ local function addStepper(page, name, min, max, step, default, onChange)
 local GS = MOB.GS
 local gsReg
 if GS.key and page == GS.page then gsReg = { key = GS.key, id = GS.id("s", name), kind = "s" } end
+local pmReg
 local row = Instance.new("Frame")
 row.Size = UDim2.new(1, -12, 0, BTN_H)
 row.BackgroundColor3 = OFF
@@ -2105,6 +2215,7 @@ value = math.clamp(math.floor(v * 100 + 0.5) / 100, min, max)
 label.Text = name .. ": " .. value
 onChange(value)
 if gsReg then GS.put(gsReg, value) end
+if pmReg then MOB.PM.put(pmReg, value) end
 end
 for idx, sym in ipairs({ "-", "+" }) do
 local b = Instance.new("TextButton")
@@ -2146,6 +2257,7 @@ end
 end)
 end
 local setter = function(v) set(v) end
+pmReg = MOB.PM.reg(page, "s", name, function() return value end, function(v) if type(v) == "number" then set(v) end end, default)
 if gsReg then GS.add(gsReg, function(v) if type(v) == "number" then set(v) end end) end
 return setter
 end
@@ -19528,6 +19640,12 @@ selectTab("Move")
 task.delay(3.5, function() -- after every section (and the default-on switches) has finished building
 if not unloaded then pcall(MOB.GS.restoreAll) end
 end)
+task.delay(5, function() -- v36.32: Profile Manager: stop registering, then load the active profile
+if unloaded then return end
+MOB.PM.open = false
+pcall(MOB.PM.boot)
+MOB.PM.loading, MOB.PM.busy = false, false
+end)
 pcall(function()
 addHeader(settingsP, "SAVED GAME SETTINGS")
 addLabel(settingsP, store.persistent
@@ -19537,6 +19655,52 @@ addAction(settingsP, "Clear saved MM2 + Bee Swarm settings", function()
 MOB.GS.clear()
 if MOB.toast then MOB.toast("Saved MM2 + Bee Swarm settings cleared", ACCENT) end
 end)
+end)
+pcall(function() -- v36.32 Profile Manager page
+local PM, pp = MOB.PM, MOB.profileP
+addHeader(pp, "PROFILE MANAGER")
+addLabel(pp, store.persistent
+and "Pick a profile and every switch and stepper in the menu changes to what that profile saved. The active profile loads by itself when you join. Profiles are saved on this device."
+or "Your executor has no writefile, so profiles only last until you leave the game.")
+local autoT = addToggle(pp, "Auto save mod settings", function()
+PM.auto = true
+store.set("pmAuto", true)
+end, function()
+PM.auto = false
+store.set("pmAuto", false)
+end)
+if PM.auto then autoT.set(true) end
+addHeader(pp, "PROFILES")
+local pbtn = {}
+local function count(n)
+local c = 0
+for _ in pairs(PM.prof(n)) do c += 1 end
+return c
+end
+function PM.refresh()
+for i = 1, 3 do
+local b = pbtn[i]
+if b and b.Parent then
+local on = PM.active == i
+b.Text = "Profile " .. i .. (on and "  [ACTIVE]" or "") .. "  (" .. count(i) .. " saved)"
+b.BackgroundColor3 = on and ON or OFF
+end
+end
+end
+for i = 1, 3 do
+pbtn[i] = addAction(pp, "Profile " .. i, function() PM.switch(i) end)
+end
+PM.refresh()
+addHeader(pp, "ACTIONS")
+addAction(pp, "Save current settings to active profile", function()
+local n = PM.saveNow()
+if MOB.toast then MOB.toast("Saved " .. n .. " settings to Profile " .. PM.active, Color3.fromRGB(110, 255, 140)) end
+end)
+addAction(pp, "Clear active profile's saved settings", function()
+PM.clear(PM.active)
+if MOB.toast then MOB.toast("Profile " .. PM.active .. " cleared", ACCENT) end
+end)
+addLabel(pp, "Auto save ON: every change you make is saved into the active profile. Auto save OFF: changes are not saved until you press Save. A new profile starts empty, so clicking it sets everything back to default. Switches inside a profile load in the same way as when you press them.")
 end)
 pcall(function() -- About text is built from what the menu actually contains
 local names = {}
