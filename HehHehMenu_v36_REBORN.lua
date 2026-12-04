@@ -1,4 +1,4 @@
--- HEH HEH MENU REBORN V36.32 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- HEH HEH MENU REBORN V36.42 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -622,7 +622,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -150, 1, 0)
 title.Position = UDim2.fromOffset(8, 0)
 title.BackgroundTransparency = 1
-title.Text = "REBORN V36.32  //  HEH HEH MENU"
+title.Text = "REBORN V36.42  //  HEH HEH MENU"
 title.Font = FONT
 title.TextSize = 20
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -1451,7 +1451,7 @@ res.ScrollBarThickness = 8
 res.ScrollBarImageColor3 = ACCENT
 res.AutomaticCanvasSize = Enum.AutomaticSize.Y
 res.CanvasSize = UDim2.new()
-res.ZIndex = 20
+res.ZIndex = 30
 res.Visible = false
 res.Parent = body
 block(res, 2)
@@ -1468,13 +1468,15 @@ MOB.results = res
 MOB.layoutPage(res)
 MOB.empty = Instance.new("TextLabel")
 MOB.empty.Position = UDim2.fromOffset(124, 60)
-MOB.empty.Size = UDim2.new(1, -128, 0, 26)
+MOB.empty.Size = UDim2.new(1, -140, 0, 70)
+MOB.empty.TextWrapped = true
+MOB.empty.TextYAlignment = Enum.TextYAlignment.Top
 MOB.empty.BackgroundTransparency = 1
 MOB.empty.Font = FONT
 MOB.empty.TextSize = 16
 MOB.empty.TextColor3 = Color3.fromRGB(160, 160, 170)
 MOB.empty.Text = "Nothing in the menu matches that"
-MOB.empty.ZIndex = 25
+MOB.empty.ZIndex = 40
 MOB.empty.Visible = false
 MOB.empty.Parent = body
 local function esc(t) return (string.gsub(string.gsub(string.gsub(t, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")) end
@@ -1528,7 +1530,7 @@ end)
 return list
 end
 local token = 0
-local function runSearch()
+local function runSearchCore()
 for _, c in ipairs(res:GetChildren()) do
 if c:IsA("GuiObject") then c:Destroy() end
 end
@@ -1565,6 +1567,7 @@ b.TextXAlignment = Enum.TextXAlignment.Left
 b.TextTruncate = Enum.TextTruncate.AtEnd
 b.Text = '<font color="' .. hex .. '">' .. esc(string.upper(tabName)) .. '</font>  >  ' .. esc(label)
 b.LayoutOrder = found
+b.ZIndex = 31 -- stays on top of the tab pages whatever the ZIndex mode is
 local pd = Instance.new("UIPadding")
 pd.PaddingLeft, pd.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
 pd.Parent = b
@@ -1599,6 +1602,16 @@ res.CanvasPosition = Vector2.zero
 res.Visible = true
 MOB.empty.Visible = (found == 0)
 res.Visible = (found > 0)
+end
+local function runSearch() -- v36.32: any error is shown in the panel instead of silently showing nothing
+local ok, err = pcall(runSearchCore)
+if ok then
+MOB.empty.Text = "Nothing in the menu matches that"
+else
+res.Visible = false
+MOB.empty.Text = "Search error: " .. tostring(err)
+MOB.empty.Visible = true
+end
 end
 box:GetPropertyChangedSignal("Text"):Connect(function()
 token += 1
@@ -1964,6 +1977,69 @@ end
 function PM.boot() -- on join: bring the active profile's saved values back
 local d = PM.prof(PM.active)
 if next(d) then PM.load(PM.active, false) end
+end
+local function hash36(t) -- short id for a setting (same on every copy of this script)
+local h = 5381
+for i = 1, #t do h = (h * 33 + string.byte(t, i)) % 4294967296 end
+local out = ""
+repeat
+local d = h % 36
+out = string.sub("0123456789abcdefghijklmnopqrstuvwxyz", d + 1, d + 1) .. out
+h = math.floor(h / 36)
+until h == 0
+return out
+end
+function PM.makeCode() -- only settings that differ from their default go into the code, so it stays short
+local parts = {}
+for _, reg in ipairs(PM.order) do
+local ok, v = pcall(reg.get)
+if ok and v ~= nil then
+if reg.kind == "t" then
+if v == true then table.insert(parts, hash36(reg.id) .. "=1") end
+elseif type(v) == "number" and v ~= reg.default then
+table.insert(parts, hash36(reg.id) .. "=" .. tostring(v))
+end
+end
+end
+local payload = table.concat(parts, ",")
+return "HH1_" .. payload .. "_" .. hash36("hh" .. payload)
+end
+function PM.parseCode(code)
+code = string.gsub(tostring(code or ""), "%s", "")
+local payload, chk = string.match(code, "^HH1_([%w=,%.%-%+]*)_(%w+)$")
+if not payload or hash36("hh" .. payload) ~= chk then return nil end
+local out = {}
+for item in string.gmatch(payload, "[^,]+") do
+local h, v = string.match(item, "^(%w+)=(.+)$")
+if h then out[h] = v end
+end
+return out
+end
+function PM.import(code) -- sets the ACTIVE profile to the settings inside the code, then loads it
+if PM.busy then return false, "Still loading a profile, try again in a second" end
+local vals = PM.parseCode(code)
+if not vals then return false, "That code isn't valid (make sure you copied all of it)" end
+local d, known, total = {}, 0, 0
+for _ in pairs(vals) do total += 1 end
+for _, reg in ipairs(PM.order) do
+local raw = vals[hash36(reg.id)]
+if raw ~= nil then known += 1 end
+if reg.kind == "t" then
+d[reg.id] = (raw == "1")
+else
+local n = raw and tonumber(raw)
+if n == nil then n = reg.default end
+d[reg.id] = n
+end
+end
+PM.data[PM.active] = d
+PM.dirty[PM.active] = true
+PM.flush()
+task.spawn(function()
+pcall(PM.load, PM.active, true)
+PM.loading, PM.busy = false, false
+end)
+return true, known, total
 end
 table.insert(shutdownHooks, function() pcall(PM.flush) end)
 end
@@ -5397,7 +5473,16 @@ MOB.fixMouse()
 end
 end)
 table.insert(shutdownHooks, function() pcall(function() RunService:UnbindFromRenderStep("HH_ShiftLockFix") end) end)
-addAction(settingsP, "Fix Stuck Mouse (Shift Lock glitch)", function() MOB.fixMouse() sfx("confirm") end)
+addAction(settingsP, "Fix Stuck Mouse (Shift Lock glitch)  [Press Z]", function() MOB.fixMouse() sfx("confirm") end)
+local zc = UIS.InputBegan:Connect(function(i, gp) -- v36.42: Z key = Fix Stuck Mouse (ignored while typing in a box)
+if gp or unloaded then return end
+if i.KeyCode == Enum.KeyCode.Z and not UIS:GetFocusedTextBox() then
+MOB.fixMouse()
+sfx("confirm")
+if MOB.toast then MOB.toast("Mouse fixed (Z)", Color3.fromRGB(110, 255, 140)) end
+end
+end)
+table.insert(shutdownHooks, function() zc:Disconnect() end)
 end
 do -- Freecam
 local fc = { speed = 1, yaw = 0, pitch = 0, pos = Vector3.zero }
@@ -11349,7 +11434,7 @@ end
 end)
 end)
 addAction(trollP, "Say Menu Credit In Chat", function()
-MOB.sendChat("HEH HEH MENU REBORN V36.32 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V36.42 LOADED - Creator: " .. MOB.CREATOR)
 end)
 end)()
 ;(function()
@@ -19643,6 +19728,7 @@ end)
 task.delay(5, function() -- v36.32: Profile Manager: stop registering, then load the active profile
 if unloaded then return end
 MOB.PM.open = false
+pcall(MOB.PM.refresh)
 pcall(MOB.PM.boot)
 MOB.PM.loading, MOB.PM.busy = false, false
 end)
@@ -19658,6 +19744,7 @@ end)
 end)
 pcall(function() -- v36.32 Profile Manager page
 local PM, pp = MOB.PM, MOB.profileP
+local codeBox
 addHeader(pp, "PROFILE MANAGER")
 addLabel(pp, store.persistent
 and "Pick a profile and every switch and stepper in the menu changes to what that profile saved. The active profile loads by itself when you join. Profiles are saved on this device."
@@ -19686,6 +19773,7 @@ b.Text = "Profile " .. i .. (on and "  [ACTIVE]" or "") .. "  (" .. count(i) .. 
 b.BackgroundColor3 = on and ON or OFF
 end
 end
+if codeBox and codeBox.Parent and not PM.open then codeBox.Text = PM.makeCode() end
 end
 for i = 1, 3 do
 pbtn[i] = addAction(pp, "Profile " .. i, function() PM.switch(i) end)
@@ -19700,6 +19788,33 @@ addAction(pp, "Clear active profile's saved settings", function()
 PM.clear(PM.active)
 if MOB.toast then MOB.toast("Profile " .. PM.active .. " cleared", ACCENT) end
 end)
+addHeader(pp, "SHARE CODE")
+addLabel(pp, "Your code is made from your current switches and steppers. Send it to a friend: they paste it into the box below and their active profile becomes a copy of your settings.")
+codeBox = makeBox(pp, "Your code (press Copy)")
+codeBox.Text = ""
+addAction(pp, "Copy my code", function()
+local c = PM.makeCode()
+codeBox.Text = c
+local env = getfenv()
+local cp = env.setclipboard or env.toclipboard
+if cp and pcall(cp, c) then
+if MOB.toast then MOB.toast("Code copied", Color3.fromRGB(110, 255, 140)) end
+elseif MOB.toast then
+MOB.toast("Can't copy here: select the code box and press Ctrl+C", Color3.fromRGB(255, 220, 90))
+end
+end)
+local inBox = makeBox(pp, "Paste a friend's code here")
+local function doImport()
+local ok, a, b = PM.import(inBox.Text)
+if ok then
+inBox.Text = ""
+if MOB.toast then MOB.toast("Code imported into Profile " .. PM.active .. " (" .. a .. " of " .. b .. " settings found)", Color3.fromRGB(110, 255, 140)) end
+elseif MOB.toast then
+MOB.toast(a, Color3.fromRGB(255, 120, 120))
+end
+end
+addAction(pp, "Import code into active profile", doImport)
+inBox.FocusLost:Connect(function(enter) if enter then doImport() end end)
 addLabel(pp, "Auto save ON: every change you make is saved into the active profile. Auto save OFF: changes are not saved until you press Save. A new profile starts empty, so clicking it sets everything back to default. Switches inside a profile load in the same way as when you press them.")
 end)
 pcall(function() -- About text is built from what the menu actually contains
@@ -19709,7 +19824,7 @@ if c:IsA("TextButton") then table.insert(names, c.Text) end
 end
 addHeader(settingsP, "ABOUT")
 MOB.regCredit(addLabel(settingsP, MOB.CREDIT), true)
-addLabel(settingsP, "Heh Heh Menu REBORN V36.32 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
+addLabel(settingsP, "Heh Heh Menu REBORN V36.42 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
 end)
 do -- v36.3 loader helpers: pixel shutters + text scramble
 function MOB.shutterMake(parent, color, startScale)
@@ -19882,7 +19997,7 @@ gB.Parent.Position = UDim2.fromOffset(200, 110)
 end
 end)
 local sc3 = mkText("Menu", 200, 110, 400, 70, Enum.TextXAlignment.Center, 64, WHITE)
-local sc4 = mkText("Heh Heh Menu REBORN V36.32", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
+local sc4 = mkText("Heh Heh Menu REBORN V36.42", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
 local sc5 = mkText("Welcome, " .. tostring((game:GetService("Players").LocalPlayer or {}).Name or "Player"), 200, 205, 400, 30, Enum.TextXAlignment.Center, 24, accent)
 local tagF = Instance.new("Frame") -- v36: REBORN stamp that slams onto the logo
 tagF.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -19923,7 +20038,7 @@ tvt.Size = UDim2.fromScale(1, 1)
 tvt.BackgroundTransparency = 1
 tvt.Font = FONT
 tvt.TextSize = 20
-tvt.Text = "V36.32"
+tvt.Text = "V36.42"
 tvt.TextColor3 = BLACK
 tvt.ZIndex = 7
 tvt.Parent = tagV
@@ -20104,7 +20219,7 @@ verL.Font = FONT
 verL.TextSize = 14
 verL.TextXAlignment = Enum.TextXAlignment.Right
 verL.TextColor3 = accent
-verL.Text = "REBORN V36.32  //  PC"
+verL.Text = "REBORN V36.42  //  PC"
 verL.ZIndex = 5
 verL.Parent = bgf
 MOB.verL = verL
@@ -20264,7 +20379,7 @@ local a = (i / 8) * math.pi * 2
 f.Position = UDim2.new(0.5, math.cos(a) * 14 - 205, 0.72, math.sin(a) * 14)
 f.BackgroundTransparency = ((sp0 * 8 - i) % 8) / 8
 end
-if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V36.32  //  PC  //  T+%.1fs", os.clock() - t0) end
+if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V36.42  //  PC  //  T+%.1fs", os.clock() - t0) end
 end)
 local ot = 0
 lbind(RunService.RenderStepped, function(dt)
@@ -20439,14 +20554,14 @@ table.insert(logLines, t)
 if #logLines > 5 then table.remove(logLines, 1) end
 logL.Text = table.concat(logLines, "\n")
 end
-logLine("[..] booting Heh Heh Menu REBORN V36.32")
+logLine("[..] booting Heh Heh Menu REBORN V36.42")
 task.spawn(function()
 local stages = {
 { "Forging blocks...", 0.25, "[OK] block engine online" },
 { "Stacking tabs...", 0.55, "[OK] tabs assembled" },
 { "Painting REBORN theme...", 0.8, "[OK] theme + saves loaded" },
 { "Final touches...", 0.95, "[OK] hotkeys armed" },
-{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.32 ready" },
+{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.42 ready" },
 }
 local stageWaits = { 1.3, 1.3, 1.3, 1.0, 0.4 } -- v35.1: bar finishes at 6.4s, exit adds ~1.1s = 7.5s total
 for si, stage in ipairs(stages) do
@@ -20539,7 +20654,7 @@ Scale = MOB.fit(),
 task.spawn(function()
 task.wait(0.5)
 if not unloaded and MOB.sendChat then
-MOB.sendChat("HEH HEH MENU REBORN V36.32 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V36.42 LOADED - Creator: " .. MOB.CREATOR)
 end
 end)
 end)
