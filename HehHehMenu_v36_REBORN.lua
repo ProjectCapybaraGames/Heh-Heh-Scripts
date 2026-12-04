@@ -1,4 +1,4 @@
--- HEH HEH MENU v36 (REBORN) PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- HEH HEH MENU REBORN V36.1 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -78,6 +78,12 @@ SFX.whoosh = { { SLASH, 1.5, 0.7, 0 }, { SLASH, 2.0, 0.4, 0.04 } }
 SFX.zap = { { PING, 2.3, 0.6, 0 }, { SNAP, 1.4, 0.7, 0 } }
 SFX.blip = { { PING, 2.0, 0.35, 0 }, { PING, 2.7, 0.3, 0.04 } }
 SFX.confirm = { { PING, 1.0, 0.7, 0 }, { PING, 1.33, 0.7, 0.08 }, { PING, 1.67, 0.7, 0.16 }, { PING, 2.0, 0.6, 0.24 } }
+SFX.hover = { { PING, 2.8, 0.1, 0 } }
+SFX.tick = { { CLICK, 2.3, 0.3, 0 } }
+SFX.boot = { { BASS, 0.6, 0.8, 0 }, { PING, 0.8, 0.5, 0.05 }, { PING, 1.2, 0.5, 0.13 }, { PING, 1.7, 0.5, 0.21 }, { PING, 2.4, 0.5, 0.29 } }
+SFX.slam = { { EXPL, 1.4, 0.8, 0 }, { BASS, 0.7, 0.9, 0 }, { SLASH, 0.9, 0.5, 0.02 } }
+SFX.glitch = { { SNAP, 2.4, 0.45, 0 }, { PING, 3.0, 0.25, 0.03 }, { SNAP, 1.6, 0.4, 0.06 } }
+SFX.swatch = { { PING, 1.8, 0.5, 0 }, { CLICK, 1.5, 0.4, 0 } }
 end
 local SETTINGS = { sfx = store.get("sfx", true), vol = store.get("sfxVol", 0.6), toasts = store.get("toasts", true) }
 local sfx
@@ -525,7 +531,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -150, 1, 0)
 title.Position = UDim2.fromOffset(8, 0)
 title.BackgroundTransparency = 1
-title.Text = "REBORN  //  HEH HEH MENU  v36"
+title.Text = "REBORN V36.1  //  HEH HEH MENU"
 title.Font = FONT
 title.TextSize = 20
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -695,6 +701,7 @@ local ft = Instance.new("Frame")
 ft.Position = UDim2.new(0, 4, 1, -60)
 ft.Size = UDim2.new(1, -8, 0, 56)
 ft.BackgroundColor3 = Color3.fromRGB(9, 9, 9)
+ft.Name = "HH_Foot"
 ft.BorderSizePixel = 0
 ft.ZIndex = 2
 ft.Parent = side
@@ -773,6 +780,7 @@ local sk = b:FindFirstChildOfClass("UIStroke")
 if sk then sk.Color = BLACK sk.Thickness = 2 end
 b.TextColor3 = (n == name) and BLACK or WHITE
 end
+if MOB.tabFlash then MOB.tabFlash(tabButtons[name]) end
 if name == "Anims" and showRigPrompt then showRigPrompt(false) end
 end
 local function newTab(name)
@@ -791,6 +799,7 @@ b.Parent = tabBar
 block(b, 2)
 MOB.shine(b)
 MOB.bevel(b)
+b.MouseEnter:Connect(function() sfx("hover") end)
 b.Activated:Connect(function() sfx("tab") selectTab(name) end)
 tabButtons[name] = b
 local p = Instance.new("ScrollingFrame")
@@ -875,6 +884,20 @@ local THEMES = {
 { "Coral", Color3.fromRGB(255, 110, 90) },
 { "Peach", Color3.fromRGB(255, 180, 140) },
 { "White", Color3.fromRGB(235, 235, 235) },
+{ "Crimson", Color3.fromRGB(190, 20, 40) }, { "Blood", Color3.fromRGB(150, 0, 20) },
+{ "Ember", Color3.fromRGB(255, 80, 20) }, { "Lava", Color3.fromRGB(255, 60, 0) },
+{ "Sunset", Color3.fromRGB(255, 95, 110) }, { "Amber", Color3.fromRGB(255, 160, 0) },
+{ "Banana", Color3.fromRGB(255, 240, 120) }, { "Cyberpunk", Color3.fromRGB(252, 238, 10) },
+{ "Neon Green", Color3.fromRGB(57, 255, 20) }, { "Toxic", Color3.fromRGB(140, 255, 0) },
+{ "Matrix", Color3.fromRGB(0, 255, 65) }, { "Emerald", Color3.fromRGB(20, 170, 100) },
+{ "Ocean", Color3.fromRGB(0, 110, 200) }, { "Neon Blue", Color3.fromRGB(0, 160, 255) },
+{ "Ice", Color3.fromRGB(170, 235, 255) }, { "Arctic", Color3.fromRGB(200, 245, 255) },
+{ "Royal", Color3.fromRGB(65, 60, 220) }, { "Indigo", Color3.fromRGB(90, 70, 200) },
+{ "Violet", Color3.fromRGB(170, 90, 255) }, { "Void", Color3.fromRGB(110, 0, 255) },
+{ "Grape", Color3.fromRGB(120, 40, 160) }, { "Rose", Color3.fromRGB(255, 90, 130) },
+{ "Sakura", Color3.fromRGB(255, 170, 200) }, { "Bubblegum", Color3.fromRGB(255, 120, 220) },
+{ "Vaporwave", Color3.fromRGB(255, 113, 206) }, { "Silver", Color3.fromRGB(190, 195, 205) },
+{ "Steel", Color3.fromRGB(120, 140, 160) },
 { "Rainbow" },
 }
 local themeName = store.get("menuColor", "Orange")
@@ -918,6 +941,138 @@ end
 task.wait()
 end
 end)
+
+do -- v36.1: window tone, background picture, breathing border, orbiting spark, tab flash
+local TS = MOB.TS
+local TONES = {
+{ "Carbon", Color3.fromRGB(15, 15, 15) }, { "Abyss", Color3.fromRGB(5, 5, 6) },
+{ "Slate", Color3.fromRGB(22, 25, 30) }, { "Steel", Color3.fromRGB(30, 34, 40) },
+{ "Midnight", Color3.fromRGB(10, 12, 28) }, { "Navy", Color3.fromRGB(8, 20, 42) },
+{ "Wine", Color3.fromRGB(32, 8, 14) }, { "Forest", Color3.fromRGB(8, 24, 14) },
+{ "Violet Night", Color3.fromRGB(22, 10, 36) }, { "Mocha", Color3.fromRGB(30, 20, 12) },
+}
+MOB.TONES = TONES
+MOB.tone = store.get("menuTone", "Carbon")
+MOB.bgId = tostring(store.get("bgImageId", ""))
+MOB.bgVis = store.get("bgImageVis", 60)
+local function tint(c, k) return Color3.new(math.clamp(c.R * k, 0, 1), math.clamp(c.G * k, 0, 1), math.clamp(c.B * k, 0, 1)) end
+local img = Instance.new("ImageLabel")
+img.Name = "HH_BgImage"
+img.Size = UDim2.fromScale(1, 1)
+img.BackgroundTransparency = 1
+img.BorderSizePixel = 0
+img.ScaleType = Enum.ScaleType.Crop
+img.ImageTransparency = 1 - MOB.bgVis / 100
+img.ZIndex = 0
+img.Active = false
+img.Visible = false
+img.Parent = main
+MOB.bgImg = img
+function MOB.applyLook()
+local base = TONES[1][2]
+for _, t in ipairs(TONES) do if t[1] == MOB.tone then base = t[2] end end
+local has = img.Visible
+main.BackgroundColor3 = WHITE
+bar.BackgroundColor3 = WHITE
+side.BackgroundColor3 = WHITE
+local g = main:FindFirstChildOfClass("UIGradient")
+if g then g.Color = ColorSequence.new(tint(base, 1.6), tint(base, 0.73)) end
+g = bar:FindFirstChildOfClass("UIGradient")
+if g then g.Color = ColorSequence.new(tint(base, 2.9), tint(base, 1.45)) end
+g = side:FindFirstChildOfClass("UIGradient")
+if g then g.Color = ColorSequence.new(tint(base, 1.73), tint(base, 0.8)) end
+side.BackgroundTransparency = has and 0.35 or 0
+for _, pg in pairs(pages) do
+pg.BackgroundColor3 = WHITE
+pg.BackgroundTransparency = has and 0.3 or 0
+local pgg = pg:FindFirstChildOfClass("UIGradient")
+if pgg then pgg.Color = ColorSequence.new(tint(base, 2.27), tint(base, 1.33)) end
+end
+local ft = side:FindFirstChild("HH_Foot")
+if ft then ft.BackgroundColor3 = tint(base, 0.6) end
+end
+function MOB.setTone(name)
+local found = false
+for _, t in ipairs(TONES) do if t[1] == name then found = true end end
+if not found then name = "Carbon" end
+MOB.tone = name
+store.set("menuTone", name)
+if MOB.toneLabel then MOB.toneLabel.Text = "Window Tone: " .. name .. " (tap to change)" end
+MOB.applyLook()
+end
+function MOB.setBgVis(v)
+MOB.bgVis = v
+store.set("bgImageVis", v)
+img.ImageTransparency = 1 - v / 100
+end
+function MOB.setBgImage(id)
+local s = string.gsub(tostring(id or ""), "%D", "")
+MOB.bgId = s
+store.set("bgImageId", s)
+if s == "" then
+img.Visible = false
+img.Image = ""
+else
+img.Image = "rbxassetid://" .. s
+img.Visible = true
+task.delay(3, function() -- decal ids need the thumbnail route; fall back if the direct id never loaded
+if MOB.bgId == s and img.Parent and not img.IsLoaded then
+img.Image = "rbxthumb://type=Asset&id=" .. s .. "&w=420&h=420"
+end
+end)
+end
+MOB.applyLook()
+end
+function MOB.tabFlash(b)
+if not b then return end
+local f = Instance.new("Frame")
+f.Size = UDim2.fromScale(1, 1)
+f.BackgroundColor3 = WHITE
+f.BackgroundTransparency = 0.35
+f.BorderSizePixel = 0
+f.Active = false
+f.ZIndex = b.ZIndex + 3
+f.Parent = b
+TS:Create(f, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
+Debris:AddItem(f, 0.35)
+end
+TS:Create(stroke, TweenInfo.new(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Transparency = 0.45 }):Play()
+local W, H = DESIGN_W, DESIGN_H
+local PER = 2 * (W + H)
+local trail = {}
+for i = 1, 8 do
+local f = Instance.new("Frame")
+f.AnchorPoint = Vector2.new(0.5, 0.5)
+f.Size = UDim2.fromOffset(11 - i, 11 - i)
+f.BorderSizePixel = 0
+f.Active = false
+f.ZIndex = 9
+f.BackgroundTransparency = (i - 1) * 0.11
+if i == 1 then f.BackgroundColor3 = WHITE else acc(f) end
+f.Parent = main
+trail[i] = f
+end
+local function perim(d)
+d = d % PER
+if d < W then return d, 3 end
+if d < W + H then return W - 3, d - W end
+if d < 2 * W + H then return W - (d - W - H), H - 3 end
+return 3, H - (d - 2 * W - H)
+end
+task.spawn(function()
+local dist = 0
+while gui.Parent do
+local dt = task.wait()
+if main.Visible then
+dist += dt * 380
+for i, f in ipairs(trail) do
+local x, y = perim(dist - (i - 1) * 9)
+f.Position = UDim2.fromOffset(x, y)
+end
+end
+end
+end)
+end
 do
 local dragging, startIn, startC
 local function isPress(i)
@@ -1210,6 +1365,7 @@ end
 b:GetPropertyChangedSignal("Text"):Connect(function()
 b:SetAttribute("S", (string.gsub(string.lower(b.Text), ": o[nf]+$", "")))
 end)
+b.MouseEnter:Connect(function() sfx("hover") end)
 if not silent then b.Activated:Connect(function() sfx("click") end) end
 return b
 end
@@ -2387,6 +2543,130 @@ end)
 end
 end
 do -- Extra tab scope
+addHeader(extraP, "THEMES")
+themeLabel = addAction(extraP, "Menu Color: " .. themeName .. " (tap to change)", function()
+local idx = 1
+for i, t in ipairs(THEMES) do if t[1] == themeName then idx = i end end
+setTheme(THEMES[idx % #THEMES + 1][1])
+end)
+addAction(extraP, "Previous Menu Color", function()
+local idx = 1
+for i, t in ipairs(THEMES) do if t[1] == themeName then idx = i end end
+setTheme(THEMES[(idx - 2) % #THEMES + 1][1])
+end)
+do -- swatch grids: tap a square to pick it
+local function grid()
+local wrap = Instance.new("Frame")
+wrap.Size = UDim2.new(1, -12, 0, 0)
+wrap.AutomaticSize = Enum.AutomaticSize.Y
+wrap.BackgroundColor3 = Color3.fromRGB(14, 14, 14)
+wrap.BorderSizePixel = 0
+wrap.Parent = extraP
+block(wrap, 2)
+local gl = Instance.new("UIGridLayout")
+gl.CellSize = UDim2.fromOffset(26, 26)
+gl.CellPadding = UDim2.fromOffset(5, 5)
+gl.SortOrder = Enum.SortOrder.LayoutOrder
+gl.Parent = wrap
+local pd = Instance.new("UIPadding")
+pd.PaddingTop, pd.PaddingBottom, pd.PaddingLeft, pd.PaddingRight = UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 6)
+pd.Parent = wrap
+return wrap
+end
+local function swatch(wrap, i, color, fn)
+local b = Instance.new("TextButton")
+b.Text = ""
+b.AutoButtonColor = false
+b.BackgroundColor3 = color or WHITE
+b.BorderSizePixel = 0
+b.LayoutOrder = i
+b.Parent = wrap
+block(b, 2)
+b.MouseEnter:Connect(function() sfx("hover") end)
+b.Activated:Connect(function() sfx("swatch") fn() end)
+return b
+end
+local aw = grid()
+for i, t in ipairs(THEMES) do
+local b = swatch(aw, i, t[2], function() setTheme(t[1]) end)
+if not t[2] then
+local g = Instance.new("UIGradient")
+g.Color = ColorSequence.new({
+ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 60, 60)), ColorSequenceKeypoint.new(0.2, Color3.fromRGB(255, 220, 40)),
+ColorSequenceKeypoint.new(0.4, Color3.fromRGB(60, 255, 90)), ColorSequenceKeypoint.new(0.6, Color3.fromRGB(40, 220, 255)),
+ColorSequenceKeypoint.new(0.8, Color3.fromRGB(110, 80, 255)), ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 60, 200)),
+})
+g.Parent = b
+end
+end
+end
+addHeader(extraP, "WINDOW TONE")
+MOB.toneLabel = addAction(extraP, "Window Tone: " .. MOB.tone .. " (tap to change)", function()
+local idx = 1
+for i, t in ipairs(MOB.TONES) do if t[1] == MOB.tone then idx = i end end
+MOB.setTone(MOB.TONES[idx % #MOB.TONES + 1][1])
+end)
+do
+local wrap = Instance.new("Frame")
+wrap.Size = UDim2.new(1, -12, 0, 0)
+wrap.AutomaticSize = Enum.AutomaticSize.Y
+wrap.BackgroundColor3 = Color3.fromRGB(14, 14, 14)
+wrap.BorderSizePixel = 0
+wrap.Parent = extraP
+block(wrap, 2)
+local gl = Instance.new("UIGridLayout")
+gl.CellSize = UDim2.fromOffset(38, 26)
+gl.CellPadding = UDim2.fromOffset(5, 5)
+gl.SortOrder = Enum.SortOrder.LayoutOrder
+gl.Parent = wrap
+local pd = Instance.new("UIPadding")
+pd.PaddingTop, pd.PaddingBottom, pd.PaddingLeft, pd.PaddingRight = UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 6)
+pd.Parent = wrap
+for i, t in ipairs(MOB.TONES) do
+local b = Instance.new("TextButton")
+b.Text = ""
+b.AutoButtonColor = false
+b.BackgroundColor3 = Color3.new(math.min(1, t[2].R * 3.2), math.min(1, t[2].G * 3.2), math.min(1, t[2].B * 3.2))
+b.BorderSizePixel = 0
+b.LayoutOrder = i
+b.Parent = wrap
+block(b, 2, WHITE)
+b.MouseEnter:Connect(function() sfx("hover") end)
+b.Activated:Connect(function() sfx("swatch") MOB.setTone(t[1]) end)
+end
+end
+addHeader(extraP, "THEME PRESETS")
+for _, pr in ipairs({
+{ "Cyberpunk", "Cyberpunk", "Midnight" }, { "Blood Moon", "Crimson", "Wine" }, { "Ocean Deep", "Neon Blue", "Navy" },
+{ "Toxic Waste", "Toxic", "Forest" }, { "Sakura Night", "Sakura", "Violet Night" }, { "Matrix", "Matrix", "Abyss" },
+{ "Vaporwave", "Vaporwave", "Violet Night" }, { "Gold Rush", "Gold", "Mocha" }, { "Arctic", "Arctic", "Slate" },
+{ "Lava", "Lava", "Carbon" }, { "Void", "Void", "Abyss" }, { "Classic Orange", "Orange", "Carbon" },
+}) do
+addAction(extraP, "Preset: " .. pr[1], function()
+setTheme(pr[2])
+MOB.setTone(pr[3])
+sfx("confirm")
+end)
+end
+addHeader(extraP, "BACKGROUND PICTURE")
+addLabel(extraP, "Paste a Roblox image or decal ID (numbers only), press Apply, and it becomes the menu background.")
+MOB.idBox = makeBox(extraP, "Roblox image ID")
+MOB.idBox.Text = MOB.bgId
+addAction(extraP, "Apply Picture ID", function()
+local s = string.gsub(MOB.idBox.Text, "%D", "")
+if s == "" then
+sfx("error")
+if MOB.toast then MOB.toast("Type a number ID first", Color3.fromRGB(255, 120, 120)) end
+return
+end
+MOB.setBgImage(s)
+sfx("confirm")
+end)
+addAction(extraP, "Clear Picture", function()
+MOB.idBox.Text = ""
+MOB.setBgImage("")
+end)
+addStepper(extraP, "Picture Visibility %", 10, 100, 10, MOB.bgVis, function(v) MOB.setBgVis(v) end)
 addHeader(extraP, "QUICK ACTIONS")
 local quickPad = Instance.new("Frame")
 quickPad.AnchorPoint = Vector2.new(0, 1)
@@ -3455,17 +3735,6 @@ if h then h.Health = 0 end
 end)
 addAction(moveP, "Rejoin Server", function()
 pcall(function() TeleportService:Teleport(game.PlaceId, player) end)
-end)
-addHeader(visualP, "MENU COLOR")
-themeLabel = addAction(visualP, "Menu Color: " .. themeName .. " (tap to change)", function()
-local idx = 1
-for i, t in ipairs(THEMES) do if t[1] == themeName then idx = i end end
-setTheme(THEMES[idx % #THEMES + 1][1])
-end)
-addAction(visualP, "Previous Menu Color", function()
-local idx = 1
-for i, t in ipairs(THEMES) do if t[1] == themeName then idx = i end end
-setTheme(THEMES[(idx - 2) % #THEMES + 1][1])
 end)
 addHeader(visualP, "LIGHTING")
 local lightOrig = {
@@ -10238,7 +10507,7 @@ end
 end)
 end)
 addAction(trollP, "Say Menu Credit In Chat", function()
-MOB.sendChat("HEH HEH MENU v36 (REBORN) LOADED - Creator: Heh666_Heh777")
+MOB.sendChat("HEH HEH MENU REBORN V36.1 LOADED - Creator: Heh666_Heh777")
 end)
 end)()
 ;(function()
@@ -18522,6 +18791,9 @@ if statsDirty then applyStats() end
 for _, n in ipairs(ownedOrder) do giveTool(n) end
 end)
 setTheme(themeName)
+MOB.setBgVis(MOB.bgVis)
+MOB.setTone(MOB.tone)
+if MOB.bgId ~= "" then MOB.setBgImage(MOB.bgId) end
 selectTab("Move")
 task.delay(3.5, function() -- after every section (and the default-on switches) has finished building
 if not unloaded then pcall(MOB.GS.restoreAll) end
@@ -18542,7 +18814,8 @@ for _, c in ipairs(tabBar:GetChildren()) do
 if c:IsA("TextButton") then table.insert(names, c.Text) end
 end
 addHeader(settingsP, "ABOUT")
-addLabel(settingsP, "Heh Heh Menu v36 (REBORN) (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
+addLabel(settingsP, "Made by: Heh666_Heh777")
+addLabel(settingsP, "Heh Heh Menu REBORN V36.1 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
 end)
 ;(function()
 local TweenService = game:GetService("TweenService")
@@ -18645,6 +18918,7 @@ end
 task.spawn(function()
 while ls.Parent and not unloaded do
 task.wait(rng:NextNumber(0.5, 1.5))
+if rng:NextNumber() < 0.5 then sfx("glitch") end
 for _ = 1, 4 do
 if not ls.Parent then break end
 local dx = rng:NextInteger(-9, 9)
@@ -18657,7 +18931,7 @@ gB.Parent.Position = UDim2.fromOffset(200, 110)
 end
 end)
 local sc3 = mkText("Menu", 200, 110, 400, 70, Enum.TextXAlignment.Center, 64, WHITE)
-local sc4 = mkText("Heh Heh Menu v36 (REBORN)", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
+local sc4 = mkText("Heh Heh Menu REBORN V36.1", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
 local sc5 = mkText("Welcome, " .. tostring((game:GetService("Players").LocalPlayer or {}).Name or "Player"), 200, 205, 400, 30, Enum.TextXAlignment.Center, 24, accent)
 local tagF = Instance.new("Frame") -- v36: REBORN stamp that slams onto the logo
 tagF.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -18683,6 +18957,62 @@ end
 local sc7 = Instance.new("UIScale")
 sc7.Scale = 0
 sc7.Parent = tagF
+local logo = Instance.new("Frame") -- v36.1: pixel "R" logo
+logo.Name = "HH_Logo"
+logo.AnchorPoint = Vector2.new(0.5, 0.5)
+logo.Position = UDim2.fromOffset(200, -50)
+logo.Size = UDim2.fromOffset(68, 68)
+logo.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
+logo.BorderSizePixel = 0
+logo.ClipsDescendants = true
+logo.ZIndex = 5
+logo.Parent = holder
+local logoStroke = block(logo, 4, accent)
+for r, row in ipairs({ "11110", "10001", "10001", "11110", "10100", "10010", "10001" }) do
+for c = 1, 5 do
+if string.sub(row, c, c) == "1" then
+local px = Instance.new("Frame")
+px.Position = UDim2.fromOffset(14 + (c - 1) * 8, 6 + (r - 1) * 8)
+px.Size = UDim2.fromOffset(7, 7)
+px.BackgroundColor3 = (c == 1) and accent or WHITE
+px.BorderSizePixel = 0
+px.ZIndex = 6
+px.Parent = logo
+end
+end
+end
+local logoScan = Instance.new("Frame")
+logoScan.Size = UDim2.new(1, 0, 0, 3)
+logoScan.Position = UDim2.fromScale(0, -0.05)
+logoScan.BackgroundColor3 = accent
+logoScan.BackgroundTransparency = 0.3
+logoScan.BorderSizePixel = 0
+logoScan.ZIndex = 8
+logoScan.Parent = logo
+task.spawn(function()
+while ls.Parent and not unloaded do
+logoScan.Position = UDim2.fromScale(0, -0.05)
+TweenService:Create(logoScan, TweenInfo.new(1.3, Enum.EasingStyle.Linear), { Position = UDim2.fromScale(0, 1.02) }):Play()
+task.wait(1.7)
+end
+end)
+TweenService:Create(logoStroke, TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Transparency = 0.55 }):Play()
+for _, side in ipairs({ -1, 1 }) do -- flat accent rails either side of the logo
+local rail = Instance.new("Frame")
+rail.AnchorPoint = Vector2.new(side == -1 and 1 or 0, 0.5)
+rail.Position = UDim2.fromOffset(200 + side * 44, -50)
+rail.Size = UDim2.fromOffset(120, 3)
+rail.BackgroundColor3 = accent
+rail.BorderSizePixel = 0
+rail.ZIndex = 4
+rail.Parent = holder
+local rg = Instance.new("UIGradient")
+rg.Transparency = NumberSequence.new(side == -1 and { NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) } or { NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
+rg.Parent = rail
+end
+local sc8 = Instance.new("UIScale")
+sc8.Scale = 0
+sc8.Parent = logo
 local line = Instance.new("Frame")
 line.AnchorPoint = Vector2.new(0.5, 0.5)
 line.Position = UDim2.fromOffset(200, 146)
@@ -18706,7 +19036,7 @@ local hs = Instance.new("UIScale")
 hs.Parent = holder
 local function lsFit()
 local v = MOB.vps()
-hs.Scale = math.clamp(math.min(v.X / 460, v.Y / 380), 0.5, 1.4)
+hs.Scale = math.clamp(math.min(v.X / 460, v.Y / 470), 0.5, 1.4)
 end
 lsFit()
 ls:GetPropertyChangedSignal("AbsoluteSize"):Connect(lsFit)
@@ -18800,9 +19130,21 @@ verL.Font = FONT
 verL.TextSize = 14
 verL.TextXAlignment = Enum.TextXAlignment.Right
 verL.TextColor3 = accent
-verL.Text = "REBORN  //  v36  //  PC"
+verL.Text = "REBORN V36.1  //  PC"
 verL.ZIndex = 5
 verL.Parent = bgf
+local madeL = Instance.new("TextLabel")
+madeL.AnchorPoint = Vector2.new(0.5, 1)
+madeL.Position = UDim2.new(0.5, 0, 1, -22)
+madeL.Size = UDim2.fromOffset(320, 22)
+madeL.BackgroundTransparency = 1
+madeL.Font = FONT
+madeL.TextSize = 17
+madeL.TextColor3 = WHITE
+madeL.Text = "Made by: Heh666_Heh777"
+madeL.ZIndex = 5
+madeL.Parent = bgf
+block(madeL, 2)
 local drop = Instance.new("Frame") -- hard pixel shadow behind the bar
 drop.AnchorPoint = Vector2.new(0.5, 0.5)
 drop.Position = UDim2.new(0.5, 4, 0.72, 4)
@@ -18849,6 +19191,7 @@ local tips = {
 "Tip: drag the HH button anywhere you like",
 "Tip: the ESP tab has Hitbox ESP, Tracers and Info Tags",
 "Tip: Settings has Turn ALL Mods OFF",
+"Tip: Extra has themes and a picture background",
 }
 task.spawn(function()
 local i = 0
@@ -18886,6 +19229,31 @@ tw.Completed:Wait()
 task.wait(0.4)
 end
 end)
+for k = 1, 14 do -- v36.1: falling data columns behind the logo
+task.spawn(function()
+local col = Instance.new("TextLabel")
+local lines = {}
+for j = 1, 10 do lines[j] = tostring(math.random(0, 1)) end
+col.BackgroundTransparency = 1
+col.Font = Enum.Font.Code
+col.TextSize = 12
+col.TextColor3 = accent
+col.TextTransparency = 0.7
+col.TextYAlignment = Enum.TextYAlignment.Top
+col.Size = UDim2.fromOffset(14, 150)
+col.Text = table.concat(lines, "\n")
+col.ZIndex = 1
+col.Parent = bgf
+local x = k / 15
+task.wait(math.random() * 2)
+while ls.Parent and not unloaded do
+col.Position = UDim2.new(x, 0, 0, -160)
+local tw = TS2:Create(col, TweenInfo.new(3 + math.random() * 3, Enum.EasingStyle.Linear), { Position = UDim2.new(x, 0, 1, 10) })
+tw:Play()
+tw.Completed:Wait()
+end
+end)
+end
 local dots = {}
 for i = 1, 10 do
 local f = Instance.new("Frame")
@@ -18909,7 +19277,12 @@ f.Rotation = 0
 end
 end)
 lbind(RunService.RenderStepped, function()
-pct.Text = math.floor(fill.Size.X.Scale * 100 + 0.5) .. "%"
+local pv = math.floor(fill.Size.X.Scale * 100 + 0.5)
+pct.Text = pv .. "%"
+if pv >= (MOB.loadTick or 0) + 4 and pv < 100 then
+MOB.loadTick = pv
+sfx("tick", 0.8 + pv / 120)
+end
 end)
 local sacc = 0
 lbind(RunService.RenderStepped, function(dt)
@@ -19040,6 +19413,44 @@ BackgroundTransparency = 1,
 end
 end
 end
+MOB.loadSlam = function() -- v36.1: logo slam: flash, flat shockwaves, screen shake
+if not ls.Parent then return end
+local fl = Instance.new("Frame")
+fl.Size = UDim2.fromScale(1, 1)
+fl.BackgroundColor3 = WHITE
+fl.BackgroundTransparency = 0.7
+fl.BorderSizePixel = 0
+fl.ZIndex = 45
+fl.Parent = ls
+TweenService:Create(fl, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
+Debris:AddItem(fl, 0.4)
+for i = 1, 2 do
+local r = Instance.new("Frame")
+r.AnchorPoint = Vector2.new(0.5, 0.5)
+r.Position = UDim2.fromScale(0.5, 0.4)
+r.Size = UDim2.fromOffset(30, 30)
+r.BackgroundTransparency = 1
+r.BorderSizePixel = 0
+r.ZIndex = 44
+r.Parent = ls
+local st = Instance.new("UIStroke")
+st.LineJoinMode = Enum.LineJoinMode.Miter
+st.Thickness = 4
+st.Color = (i == 1) and WHITE or accent
+st.Parent = r
+TweenService:Create(r, TweenInfo.new(0.45 + i * 0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(800 * i, 800 * i) }):Play()
+TweenService:Create(st, TweenInfo.new(0.45 + i * 0.12), { Transparency = 1 }):Play()
+Debris:AddItem(r, 0.8)
+end
+task.spawn(function()
+local p0 = holder.Position
+for _ = 1, 9 do
+holder.Position = p0 + UDim2.fromOffset(math.random(-8, 8), math.random(-5, 5))
+task.wait(0.03)
+end
+holder.Position = p0
+end)
+end
 local finished = false
 local logL = Instance.new("TextLabel") -- v36: terminal style boot log, bottom left
 logL.AnchorPoint = Vector2.new(0, 1)
@@ -19060,14 +19471,14 @@ table.insert(logLines, t)
 if #logLines > 5 then table.remove(logLines, 1) end
 logL.Text = table.concat(logLines, "\n")
 end
-logLine("[..] booting Heh Heh Menu v36 (REBORN)")
+logLine("[..] booting Heh Heh Menu REBORN V36.1")
 task.spawn(function()
 local stages = {
 { "Forging blocks...", 0.25, "[OK] block engine online" },
 { "Stacking tabs...", 0.55, "[OK] tabs assembled" },
 { "Painting REBORN theme...", 0.8, "[OK] theme + saves loaded" },
 { "Final touches...", 0.95, "[OK] hotkeys armed" },
-{ "REBORN!", 1, "[OK] Heh Heh Menu v36 ready" },
+{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.1 ready" },
 }
 local stageWaits = { 1.6, 1.6, 1.6, 1.2, 0.4 } -- v35.1: bar finishes at 6.4s, exit adds ~1.1s = 7.5s total
 for si, stage in ipairs(stages) do
@@ -19079,16 +19490,31 @@ TweenService:Create(fill, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingD
 Size = UDim2.fromScale(stage[2], 1),
 }):Play()
 sfx("click", 0.8 + stage[2] * 0.8)
+do
+local fl = Instance.new("Frame")
+fl.Size = UDim2.fromScale(1, 1)
+fl.BackgroundColor3 = accent
+fl.BackgroundTransparency = 0.85
+fl.BorderSizePixel = 0
+fl.ZIndex = 29
+fl.Parent = bgf
+TweenService:Create(fl, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+Debris:AddItem(fl, 0.45)
+end
 task.wait(stageWaits[si] or 0.6)
 end
 finished = true
 end)
 task.spawn(function()
+sfx("boot")
 sfx("pop", 0.8)
 pop(sc1)
+pop(sc8)
 task.wait(1)
 if not ls.Parent or unloaded then return end
 sfx("pop", 1.3)
+sfx("slam")
+if MOB.loadSlam then MOB.loadSlam() end
 pop(sc2)
 pop(sc3)
 pop(gA)
@@ -19108,6 +19534,7 @@ while not finished and ls.Parent and not unloaded do
 task.wait(0.05)
 end
 if not ls.Parent or unloaded then return end
+sfx("confirm")
 sfx("ready")
 task.wait(0.12)
 sfx("ready", 2)
@@ -19130,13 +19557,15 @@ local us = main:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
 us.Scale = MOB.fit() * 0.85
 us.Parent = main
 sfx("open")
+sfx("whoosh")
+MOB.TS:Create(stroke, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, true), { Thickness = 9 }):Play()
 TweenService:Create(us, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
 Scale = MOB.fit(),
 }):Play()
 task.spawn(function()
 task.wait(0.5)
 if not unloaded and MOB.sendChat then
-MOB.sendChat("HEH HEH MENU v36 (REBORN) LOADED - Creator: Heh666_Heh777")
+MOB.sendChat("HEH HEH MENU REBORN V36.1 LOADED - Creator: Heh666_Heh777")
 end
 end)
 end)
