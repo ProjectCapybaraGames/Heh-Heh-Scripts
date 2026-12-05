@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.78", -- << CHANGE THIS to the new version number (e.g. "37.79")
+version = "37.81", -- << CHANGE THIS to the new version number (e.g. "37.79")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -2870,6 +2870,7 @@ end
 local flyFx = {}
 local flyVel = Vector3.zero
 local flyActive = false
+MOB.isFlying = function() return flyActive end -- v37.79: lets Damage Aura know when you fly
 local flyBrake = false
 local flyMotors = {}
 local flyBaseFov = nil
@@ -2997,9 +2998,17 @@ end
 end
 return M
 end
+local FLY_RIGHT_ARM = { ["Right Shoulder"] = true, RightShoulder = true, RightElbow = true, RightWrist = true }
 local function fset(M, name, cf)
 local m = M[name]
 if m and m.motor.Parent then
+if FLY_RIGHT_ARM[name] then -- v37.79: while a tool is held, leave the right arm alone so sword grip / swing animations still work while flying
+local ch = m.motor:FindFirstAncestorOfClass("Model")
+if ch and ch:FindFirstChildOfClass("Tool") then
+m.cur = m.motor.Transform
+return
+end
+end
 m.cur = m.cur:Lerp(cf, poseA)
 m.motor.Transform = m.cur
 end
@@ -3351,6 +3360,17 @@ prevSpd = spd
 brS += ((braking and spd > 4) and 1 - brS or -brS) * (1 - math.exp(-8 * dt))
 local bob = math.sin(t * 2.4) * 1.2 * (1 - frac)
 bv.Velocity = flyVel + Vector3.new(0, bob, 0)
+if char:FindFirstChildOfClass("Tool") then -- v37.79: a held tool (sword lunge etc.) must not override flight
+if bv.Parent ~= root then bv.Parent = root end
+if bg and bg.Parent ~= root then bg.Parent = root end
+if h and not h.PlatformStand then h.PlatformStand = true end
+for _, pn in ipairs({ root, char:FindFirstChild("Torso"), char:FindFirstChild("UpperTorso") }) do
+for _, d in ipairs(pn:GetChildren()) do
+if d ~= bv and d:IsA("BodyVelocity") and d.MaxForce.Magnitude < 1e6 then d:Destroy() end -- the lunge's weak upward force
+end
+end
+root.AssemblyLinearVelocity = bv.Velocity -- cancels the lunge's server velocity kick
+end
 if boosting and not boostPrev and spd > 1 then
 local d = flyVel.Unit
 if not FLYCFG.lite then flyRing(root.Position - d * 2, d, 22, WHITE, 0.45) end
@@ -20482,29 +20502,47 @@ end)()
 task.wait()
 ;(function() -- v37.79: DAMAGE AURA, lives in the Extra Games tab (classic Roblox sword mechanics)
 pcall(function()
-local DA = { range = 20, dmg = 25, delay = 0.25, targets = 1, method = 1, token = 0, list = {}, scanAt = 0, remotes = {}, remAt = 0, remTool = nil }
+local DA = { range = 20, dmg = 25, delay = 0.25, targets = 1, method = 1, token = 0, list = {}, scanAt = 0, remotes = {}, remAt = 0, remTool = nil, set = {}, conns = {}, lunge = false }
 local TARGET_NAMES = { "Players + NPCs", "NPCs only", "Players only" }
 local METHOD_NAMES = { "Classic Sword (touch + lunge + remotes)", "Classic Sword (touch + lunge only)", "Direct damage (client only)" }
 local ftiD = getfenv().firetouchinterest
 addGameBanner(MOB.extraGP, "DAMAGE AURA")
 addLabel(MOB.extraGP, "Works like the classic Roblox Sword. That sword has no damage remote: the server damages whoever the Handle touches, and a second click within 0.2s is the lunge (30 damage instead of 10). The aura equips your sword, double-swings it, and fires the Handle's touch on every target in range (needs firetouchinterest). The first method also fires any RemoteEvent inside the sword (or in ReplicatedStorage named like Sword / Slash / Swing / Hit / Damage / Attack) with the target, which helps on custom swords, but each game expects its own arguments so it can miss. Direct damage only changes things on your client.")
-local function rescan()
+local function rescan() -- v37.79: cheap rebuild from the tracked Humanoid set (no more full workspace scans, which made flying stutter)
 local out = {}
 local me = player.Character
-for _, d in ipairs(workspace:GetDescendants()) do
-if d:IsA("Humanoid") and d.Health > 0 then
+for d in pairs(DA.set) do
 local m = d.Parent
-if m and m ~= me and m:IsA("Model") then
+if m and m ~= me and d.Health > 0 and m:IsA("Model") then
 local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
 if root then
 table.insert(out, { hum = d, root = root, model = m, isPlayer = Players:GetPlayerFromCharacter(m) ~= nil })
 end
-end
+elseif not m then
+DA.set[d] = nil
 end
 end
 DA.list = out
 DA.scanAt = os.clock()
 end
+local function stopTrack()
+for _, c in ipairs(DA.conns) do c:Disconnect() end
+DA.conns = {}
+end
+local function startTrack(my) -- one chunked scan (yields, never freezes a frame), then keep the set updated by events
+stopTrack()
+DA.set = {}
+table.insert(DA.conns, workspace.DescendantAdded:Connect(function(d) if d:IsA("Humanoid") then DA.set[d] = true end end))
+table.insert(DA.conns, workspace.DescendantRemoving:Connect(function(d) if DA.set[d] then DA.set[d] = nil end end))
+local n = 0
+for _, d in ipairs(workspace:GetDescendants()) do
+if DA.token ~= my then return end
+if d:IsA("Humanoid") then DA.set[d] = true end
+n += 1
+if n % 3000 == 0 then task.wait() end
+end
+end
+table.insert(shutdownHooks, stopTrack)
 local function collectRemotes(tool)
 local out = {}
 if tool then
@@ -20551,16 +20589,18 @@ end)
 addStepper(MOB.extraGP, "Aura Range (studs)", 5, 300, 5, DA.range, function(v) DA.range = v end)
 addStepper(MOB.extraGP, "Direct Damage Per Hit", 1, 100, 1, DA.dmg, function(v) DA.dmg = v end)
 addStepper(MOB.extraGP, "Swing Delay (sec)", 0.1, 1, 0.05, DA.delay, function(v) DA.delay = v end)
+addToggle(MOB.extraGP, "Lunge While Flying", function() DA.lunge = true end, function() DA.lunge = false end)
 addToggle(MOB.extraGP, "Damage Aura", function()
 DA.token += 1
 local my = DA.token
 task.spawn(function()
+pcall(startTrack, my)
 while DA.token == my and not unloaded do
 local r = getRoot()
 local char = player.Character
 local hum = getHum()
 if r and char and hum and hum.Health > 0 then
-if os.clock() - DA.scanAt > 1.5 then pcall(rescan) end
+if os.clock() - DA.scanAt > 0.5 then pcall(rescan) end
 local hits = {}
 for _, t in ipairs(DA.list) do
 if t.hum and t.hum.Parent and t.hum.Health > 0 and t.root and t.root.Parent then
@@ -20595,9 +20635,11 @@ end
 end
 pcall(function() tool:Activate() end) -- slash
 strike()
+if DA.lunge or not (MOB.isFlying and MOB.isFlying()) then -- v37.79: the lunge shoves your body and used to break Fly, so while flying only single slashes (turn on "Lunge While Flying" to allow it)
 task.wait(0.06)
 pcall(function() tool:Activate() end) -- second click inside 0.2s = lunge
 strike()
+end
 end
 end
 end
@@ -20607,6 +20649,7 @@ end
 end)
 end, function()
 DA.token += 1
+stopTrack()
 end)
 end)
 end)()
