@@ -6367,7 +6367,7 @@ local r = getRoot()
 if not r then
 noRootT += dt
 hadRoot = false
-if noRootT > 0.4 and #orbiting > 0 then -- v37.75: was 3s, parts are released the moment you die -- v35.1: character gone (reset/death): let the parts go instead of freezing them in the air
+if noRootT > 1.5 and #orbiting > 0 then -- v37.75: was 3s, parts are released the moment you die -- v35.1: character gone (reset/death): let the parts go instead of freezing them in the air
 for i = #orbiting, 1, -1 do release(orbiting[i]) table.remove(orbiting, i) end
 countLbl.Text = "Orbiting: 0 parts"
 end
@@ -6598,9 +6598,9 @@ lat = 0
 end
 pos = pos + dv * (outv * OR.boomDist) + cr * (lat * OR.boomDist) + Vector3.yAxis * (upv * OR.boomDist)
 end
-if e.boomOn and not OR.mouseC and (e.part.Position - r.Position).Magnitude > 25 then -- not back within 25 studs of you for 2s = stop telekinesing it
+if e.boomOn and not OR.mouseC and (e.part.Position - r.Position).Magnitude > (OR.dist + OR.boomDist + 30) then -- v37.79: real range, not a flat 25
 e.farT = (e.farT or 0) + dt
-if e.farT > 2 then e.giveUp = true end
+if e.farT > 8 then e.giveUp = true end
 else
 e.farT = 0
 end
@@ -6642,11 +6642,11 @@ end
 e.align.Position = pos
 if e.tgt and (e.part.Position - e.tgt).Magnitude > lagLim then e.lagT = (e.lagT or 0) + dt else e.lagT = 0 end
 if e.lagT > 0.4 then lagging = true end
-if e.lagT > 5 then e.giveUp = true end
+if e.lagT > 20 then e.giveUp = true end
 e.tgt = pos
 if (OR.trails ~= (e.trail ~= nil)) or (OR.glow ~= (e.hl ~= nil)) then setFx(e) end
 end
-if lagging then GhostAPI.near(3) end
+if lagging then GhostAPI.near(3) orbitSimBoost() end
 for i = #orbiting, 1, -1 do
 local e = orbiting[i]
 if e.giveUp then
