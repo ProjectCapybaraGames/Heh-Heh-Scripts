@@ -1,4 +1,16 @@
--- HEH HEH MENU REBORN V36.43 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- ============================================================
+-- UPDATE CHECKER SETTINGS  (the only place you need to edit)
+-- To release an update: raise version here, upload the file to GitHub.
+-- Every copy running an older version then shows "New update available".
+-- ============================================================
+local HH_UPDATE = {
+version = "36.44", -- << CHANGE THIS to the new version number (e.g. "36.44")
+interval = 15, -- seconds between checks
+host = "raw.githubusercontent." .. "com",
+path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
+}
+-- ============================================================
+-- HEH HEH MENU REBORN PC-ONLY (version number = HH_UPDATE.version at the top) (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -622,7 +634,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -150, 1, 0)
 title.Position = UDim2.fromOffset(8, 0)
 title.BackgroundTransparency = 1
-title.Text = "REBORN V36.43  //  HEH HEH MENU"
+title.Text = "REBORN V" .. HH_UPDATE.version .. "  //  HEH HEH MENU"
 title.Font = FONT
 title.TextSize = 20
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -11501,7 +11513,7 @@ end
 end)
 end)
 addAction(trollP, "Say Menu Credit In Chat", function()
-MOB.sendChat("HEH HEH MENU REBORN V36.43 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V" .. HH_UPDATE.version .. " LOADED - Creator: " .. MOB.CREATOR)
 end)
 end)()
 ;(function()
@@ -19906,9 +19918,8 @@ inBox.FocusLost:Connect(function(enter) if enter then doImport() end end)
 addLabel(pp, "Auto save ON: every change you make is saved into the active profile the moment you do it, including turning a switch OFF. Auto save OFF: changes are not saved until you press SAVE NOW. A new profile starts empty, so clicking it sets everything back to default. Switches inside a profile load in the same way as when you press them.")
 end)
 do -- v36.43: UPDATE CHECKER: every 15s it looks at the newest script on GitHub; if it is a newer version this one stops working and shows "New update available" + "Restart script"
-local CUR = "36.43" -- keep the same as the "REBORN V.." number on line 1
-local host = "raw.githubusercontent." .. "com"
-local path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua"
+local CUR = HH_UPDATE.version -- set at the very top of the script
+local host, path = HH_UPDATE.host, HH_UPDATE.path
 local function url() return "https://" .. host .. path .. "?t=" .. tostring(os.time()) end -- ?t= so GitHub's cache hands out the newest file
 local function verParts(v)
 local t = {}
@@ -20035,7 +20046,7 @@ if MOB.toast then pcall(MOB.toast, "New update available - open the menu and pre
 end
 MOB.checkUpdateNow = function() -- one check; returns the newer version number or nil
 local head = fetchHead()
-local v = head and string.match(head, "REBORN V([%d%.]+)")
+local v = head and string.match(head, "version%s*=%s*\"([%d%.]+)\"") -- the version line at the top of the file
 if v and isNewer(v, CUR) then return v end
 return nil
 end
@@ -20047,7 +20058,7 @@ if ok and v then
 lock(v)
 break
 end
-task.wait(15)
+task.wait(HH_UPDATE.interval or 15)
 end
 end)
 end
@@ -20058,7 +20069,7 @@ if c:IsA("TextButton") then table.insert(names, c.Text) end
 end
 addHeader(settingsP, "ABOUT")
 MOB.regCredit(addLabel(settingsP, MOB.CREDIT), true)
-addLabel(settingsP, "Heh Heh Menu REBORN V36.43 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
+addLabel(settingsP, "Heh Heh Menu REBORN V" .. HH_UPDATE.version .. " (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
 end)
 do -- v36.3 loader helpers: pixel shutters + text scramble
 function MOB.shutterMake(parent, color, startScale)
@@ -20231,7 +20242,7 @@ gB.Parent.Position = UDim2.fromOffset(200, 110)
 end
 end)
 local sc3 = mkText("Menu", 200, 110, 400, 70, Enum.TextXAlignment.Center, 64, WHITE)
-local sc4 = mkText("Heh Heh Menu REBORN V36.43", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
+local sc4 = mkText("Heh Heh Menu REBORN V" .. HH_UPDATE.version, 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
 local sc5 = mkText("Welcome, " .. tostring((game:GetService("Players").LocalPlayer or {}).Name or "Player"), 200, 205, 400, 30, Enum.TextXAlignment.Center, 24, accent)
 local tagF = Instance.new("Frame") -- v36: REBORN stamp that slams onto the logo
 tagF.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -20272,7 +20283,7 @@ tvt.Size = UDim2.fromScale(1, 1)
 tvt.BackgroundTransparency = 1
 tvt.Font = FONT
 tvt.TextSize = 20
-tvt.Text = "V36.43"
+tvt.Text = "V" .. HH_UPDATE.version
 tvt.TextColor3 = BLACK
 tvt.ZIndex = 7
 tvt.Parent = tagV
@@ -20453,7 +20464,7 @@ verL.Font = FONT
 verL.TextSize = 14
 verL.TextXAlignment = Enum.TextXAlignment.Right
 verL.TextColor3 = accent
-verL.Text = "REBORN V36.43  //  PC"
+verL.Text = "REBORN V" .. HH_UPDATE.version .. "  //  PC"
 verL.ZIndex = 5
 verL.Parent = bgf
 MOB.verL = verL
@@ -20613,7 +20624,7 @@ local a = (i / 8) * math.pi * 2
 f.Position = UDim2.new(0.5, math.cos(a) * 14 - 205, 0.72, math.sin(a) * 14)
 f.BackgroundTransparency = ((sp0 * 8 - i) % 8) / 8
 end
-if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V36.43  //  PC  //  T+%.1fs", os.clock() - t0) end
+if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V%s  //  PC  //  T+%.1fs", HH_UPDATE.version, os.clock() - t0) end
 end)
 local ot = 0
 lbind(RunService.RenderStepped, function(dt)
@@ -20788,14 +20799,14 @@ table.insert(logLines, t)
 if #logLines > 5 then table.remove(logLines, 1) end
 logL.Text = table.concat(logLines, "\n")
 end
-logLine("[..] booting Heh Heh Menu REBORN V36.43")
+logLine("[..] booting Heh Heh Menu REBORN V" .. HH_UPDATE.version)
 task.spawn(function()
 local stages = {
 { "Forging blocks...", 0.25, "[OK] block engine online" },
 { "Stacking tabs...", 0.55, "[OK] tabs assembled" },
 { "Painting REBORN theme...", 0.8, "[OK] theme + saves loaded" },
 { "Final touches...", 0.95, "[OK] hotkeys armed" },
-{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.43 ready" },
+{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V" .. HH_UPDATE.version .. " ready" },
 }
 local stageWaits = { 1.3, 1.3, 1.3, 1.0, 0.4 } -- v35.1: bar finishes at 6.4s, exit adds ~1.1s = 7.5s total
 for si, stage in ipairs(stages) do
@@ -20888,7 +20899,7 @@ Scale = MOB.fit(),
 task.spawn(function()
 task.wait(0.5)
 if not unloaded and MOB.sendChat then
-MOB.sendChat("HEH HEH MENU REBORN V36.43 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V" .. HH_UPDATE.version .. " LOADED - Creator: " .. MOB.CREATOR)
 end
 end)
 end)
