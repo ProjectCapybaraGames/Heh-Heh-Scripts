@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.53", -- << CHANGE THIS to the new version number (e.g. "36.44")
+version = "37.54", -- << CHANGE THIS to the new version number (e.g. "37.55")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -20523,6 +20523,22 @@ bgf.Parent = ls
 table.insert(shutdownHooks, function()
 if ls.Parent then ls:Destroy() end
 end)
+do -- v37.54: loading screen loop sound, plays until you leave the loading screen
+local loadMusic = Instance.new("Sound")
+loadMusic.Name = "HH_LoadingLoop"
+loadMusic.SoundId = "rbxassetid://95362043847473"
+loadMusic.Looped = true
+loadMusic.Volume = 0.6
+loadMusic.Parent = SoundService
+pcall(function() loadMusic:Play() end)
+function MOB.stopLoadMusic()
+local m = loadMusic
+loadMusic = nil
+if m then pcall(function() m:Stop() m:Destroy() end) end
+end
+ls.Destroying:Connect(MOB.stopLoadMusic) -- the loading screen is gone for any reason (exit, unload, kick)
+table.insert(shutdownHooks, MOB.stopLoadMusic)
+end
 do -- v36.3: intro, black pixel shutters lift off the screen
 MOB.creditCheck(false)
 local intro = MOB.shutterMake(ls, BLACK, 1)
@@ -21161,6 +21177,7 @@ holder.Position = p0
 end)
 end
 local finished = false
+local loadStart = os.clock() -- v37.54: the menu button appears 7.5s after this
 local logL = Instance.new("TextLabel") -- v36: terminal style boot log, bottom left
 logL.AnchorPoint = Vector2.new(0, 1)
 logL.Position = UDim2.new(0, 64, 1, -28)
@@ -21189,7 +21206,7 @@ local stages = {
 { "Final touches...", 0.95, "[OK] hotkeys armed" },
 { "REBORN!", 1, "[OK] Heh Heh Menu REBORN V" .. HH_UPDATE.version .. " ready" },
 }
-local stageWaits = { 1.3, 1.3, 1.3, 1.0, 0.4 } -- v35.1: bar finishes at 6.4s, exit adds ~1.1s = 7.5s total
+local stageWaits = { 1.3, 1.3, 1.3, 1.0, 0.4 } -- v37.54: bar finishes at 6.4s; the "Go to Heh Heh Menu" button shows at 7.5s and the loader waits for the click
 for si, stage in ipairs(stages) do
 if not ls.Parent or unloaded then break end
 if MOB.scramble then MOB.scramble(status, stage[1]) else status.Text = stage[1] end
@@ -21249,6 +21266,45 @@ while not finished and ls.Parent and not unloaded do
 task.wait(0.05)
 end
 if not ls.Parent or unloaded then return end
+do -- v37.54: wait for 7.5s, then show the button and stay on the loading screen until it is clicked
+local waitLeft = 7.5 - (os.clock() - loadStart)
+if waitLeft > 0 then task.wait(waitLeft) end
+if not ls.Parent or unloaded then return end
+local goBtn = Instance.new("TextButton")
+goBtn.Name = "HH_GoToMenu"
+goBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+goBtn.Position = UDim2.new(0.5, 0, 0.72, 78)
+goBtn.Size = UDim2.fromOffset(280, 44)
+goBtn.BackgroundColor3 = accent
+goBtn.BorderSizePixel = 0
+goBtn.AutoButtonColor = false
+goBtn.Font = FONT
+goBtn.TextSize = 18
+goBtn.TextColor3 = BLACK
+goBtn.Text = "Go to Heh Heh Menu"
+goBtn.ZIndex = 40
+goBtn.Parent = bgf
+block(goBtn, 2)
+local gbScale = Instance.new("UIScale")
+gbScale.Scale = 0.6
+gbScale.Parent = goBtn
+TweenService:Create(gbScale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+sfx("pop", 1.4)
+local clicked = false
+goBtn.MouseEnter:Connect(function()
+TweenService:Create(goBtn, TweenInfo.new(0.12), { BackgroundColor3 = accent:Lerp(WHITE, 0.3) }):Play()
+end)
+goBtn.MouseLeave:Connect(function()
+TweenService:Create(goBtn, TweenInfo.new(0.15), { BackgroundColor3 = accent }):Play()
+end)
+goBtn.MouseButton1Click:Connect(function() clicked = true end)
+while not clicked and ls.Parent and not unloaded do
+task.wait(0.05)
+end
+if not ls.Parent or unloaded then return end
+if MOB.stopLoadMusic then MOB.stopLoadMusic() end -- leaving the loading screen: stop the loop
+goBtn:Destroy()
+end
 sfx("confirm")
 sfx("ready")
 task.wait(0.12)
