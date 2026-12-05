@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.76", -- << CHANGE THIS to the new version number (e.g. "37.77")
+version = "37.77", -- << CHANGE THIS to the new version number (e.g. "37.78")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -1866,6 +1866,23 @@ tg.Offset = Vector2.new(-1, 0)
 tg.Parent = title
 MOB.TS:Create(tg, TweenInfo.new(2.6, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1), { Offset = Vector2.new(1, 0) }):Play()
 end
+MOB.glossStr = store.get("glossStr", 4)
+MOB.glossOn = store.get("glossUI", true)
+MOB.glossObjs = {}
+function MOB.glossAmtOf() return 0.97 - MOB.glossStr * 0.045 end
+function MOB.setGloss(on) -- v37.77: shiny sheen on every button, strength is adjustable
+if on ~= nil then MOB.glossOn = on end
+local ns = NumberSequence.new({ NumberSequenceKeypoint.new(0, MOB.glossAmtOf()), NumberSequenceKeypoint.new(0.5, math.min(1, MOB.glossAmtOf() + 0.1)), NumberSequenceKeypoint.new(1, 1) })
+for i = #MOB.glossObjs, 1, -1 do
+local g = MOB.glossObjs[i]
+if g[1].Parent then
+g[1].Visible = MOB.glossOn
+g[2].Transparency = ns
+else
+table.remove(MOB.glossObjs, i)
+end
+end
+end
 local function makeButton(page, text, silent)
 local b = Instance.new("TextButton")
 b.Size = UDim2.new(1, -12, 0, BTN_H)
@@ -1904,6 +1921,22 @@ b:SetAttribute("S", (string.gsub(string.lower(b.Text), ": o[nf]+$", "")))
 end)
 b.MouseEnter:Connect(function() sfx("hover") end)
 if not silent then b.Activated:Connect(function() sfx("click") end) end
+do -- v37.77: glossy sheen across the top half of every button
+local gl = Instance.new("Frame")
+gl.Name = "Gloss"
+gl.Size = UDim2.new(1, 0, 0.55, 0)
+gl.BackgroundColor3 = Color3.new(1, 1, 1)
+gl.BorderSizePixel = 0
+gl.Active = false
+gl.ZIndex = b.ZIndex + 1
+gl.Visible = MOB.glossOn
+local gg = Instance.new("UIGradient")
+gg.Rotation = 90
+gg.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, MOB.glossAmtOf()), NumberSequenceKeypoint.new(0.5, math.min(1, MOB.glossAmtOf() + 0.1)), NumberSequenceKeypoint.new(1, 1) })
+gg.Parent = gl
+gl.Parent = b
+table.insert(MOB.glossObjs, { gl, gg })
+end
 do -- v37.75: blocky hover underline that slides in + a pixel burst and flash when you click
 local hb = Instance.new("Frame")
 hb.Name = "HoverBar"
@@ -3786,6 +3819,12 @@ apply(on)
 return function(v) on = v store.set(key, v) refresh() apply(v) end
 end
 local fxSet = optToggle("UI Effects", "uiFx", true, function(v) MOB.fxOn = v end)
+do -- v37.77: glossy UI + loader music options
+optToggle("Glossy UI (shine on every button)", "glossUI", true, function(v) MOB.setGloss(v) end)
+addStepper(extraP, "Gloss Strength", 1, 10, 1, MOB.glossStr, function(v) MOB.glossStr = v MOB.setGloss() MOB.saveSoon("glossStr", v) end)
+optToggle("Loading Screen Music", "loadMusicOn", true, function() end)
+addStepper(extraP, "Loading Music Volume", 0, 1, 0.1, store.get("loadMusicVol", 0.6), function(v) store.set("loadMusicVol", v) end)
+end
 local scanSet = optToggle("CRT Scanlines", "scanOn", false, function(v) MOB.setScan(v) end)
 local brSet = optToggle("Corner Brackets", "bracketsOn", true, function(v)
 for _, c in ipairs(main:GetChildren()) do
@@ -7556,6 +7595,8 @@ EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
 EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
 ClockTime = Lighting.ClockTime,
 }
+origLight.Brightness = Lighting.Brightness
+origLight.ShadowSoftness = Lighting.ShadowSoftness
 local function C(r, g, b) return Color3.fromRGB(r, g, b) end
 local PRESETS = {
 Cinematic = {
@@ -7737,6 +7778,51 @@ end
 return fx
 end)()
 table.insert(shutdownHooks, function() MOB.fx.gui:Destroy() end)
+local function glossPreset(name, bl, rays, gr, atm, light, vig)
+PRESETS[name] = { bloom = bl, rays = rays, grade = gr, atm = atm, light = light }
+MOB.fx.VIG[name] = vig
+end
+-- v37.77 GLOSSY + HIGH-END PRESETS (big specular reflections, soft bloom, rich colour grade)
+glossPreset("GlossyChrome", { Intensity = 0.9, Size = 30, Threshold = 0.75 }, { Intensity = 0.18, Spread = 0.8 },
+{ Brightness = 0.02, Contrast = 0.25, Saturation = 0.25, TintColor = C(235, 245, 255) },
+{ Density = 0.22, Offset = 0.1, Color = C(190, 210, 235), Decay = C(90, 110, 140), Glare = 0.4, Haze = 0.8 },
+{ ExposureCompensation = 0.3, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2.4, Brightness = 2.5, ShadowSoftness = 0.3 }, 0.35)
+glossPreset("WetNeon", { Intensity = 1.2, Size = 36, Threshold = 0.7 }, { Intensity = 0.15, Spread = 0.9 },
+{ Brightness = 0, Contrast = 0.3, Saturation = 0.5, TintColor = C(255, 225, 255) },
+{ Density = 0.35, Offset = 0.1, Color = C(120, 60, 200), Decay = C(40, 10, 90), Glare = 0.5, Haze = 1.5 },
+{ ExposureCompensation = 0.1, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2.8, Brightness = 2, ShadowSoftness = 0.2 }, 0.5)
+glossPreset("CrystalClear", { Intensity = 0.4, Size = 22, Threshold = 0.95 }, { Intensity = 0.1, Spread = 0.6 },
+{ Brightness = 0.02, Contrast = 0.15, Saturation = 0.35, TintColor = C(245, 255, 255) },
+{ Density = 0.1, Offset = 0, Color = C(210, 235, 255), Decay = C(150, 190, 220), Glare = 0, Haze = 0.3 },
+{ ExposureCompensation = 0.15, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2, Brightness = 3, ShadowSoftness = 0.4 }, 0.15)
+glossPreset("CandyGloss", { Intensity = 1, Size = 32, Threshold = 0.75 }, { Intensity = 0.2, Spread = 0.9 },
+{ Brightness = 0.02, Contrast = 0.18, Saturation = 0.7, TintColor = C(255, 230, 245) },
+{ Density = 0.18, Offset = 0.1, Color = C(255, 200, 230), Decay = C(230, 140, 190), Glare = 0.3, Haze = 0.6 },
+{ ExposureCompensation = 0.25, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2.2, Brightness = 2.5, ShadowSoftness = 0.5 }, 0.2)
+glossPreset("LuxeGold", { Intensity = 0.8, Size = 30, Threshold = 0.8 }, { Intensity = 0.25, Spread = 0.8 },
+{ Brightness = 0, Contrast = 0.25, Saturation = 0.2, TintColor = C(255, 235, 200) },
+{ Density = 0.28, Offset = 0.1, Color = C(230, 190, 120), Decay = C(130, 90, 40), Glare = 0.5, Haze = 1 },
+{ ExposureCompensation = 0.2, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2.2, Brightness = 2.5, ShadowSoftness = 0.3 }, 0.45)
+glossPreset("FrozenGlass", { Intensity = 0.7, Size = 28, Threshold = 0.85 }, { Intensity = 0.15, Spread = 0.7 },
+{ Brightness = 0.02, Contrast = 0.2, Saturation = -0.1, TintColor = C(210, 235, 255) },
+{ Density = 0.32, Offset = 0.1, Color = C(200, 225, 245), Decay = C(120, 150, 190), Glare = 0.2, Haze = 1.4 },
+{ ExposureCompensation = 0.2, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2.6, Brightness = 2.5, ShadowSoftness = 0.3 }, 0.35)
+glossPreset("SunsetGlass", { Intensity = 1.1, Size = 34, Threshold = 0.75 }, { Intensity = 0.35, Spread = 1 },
+{ Brightness = 0, Contrast = 0.22, Saturation = 0.45, TintColor = C(255, 215, 190) },
+{ Density = 0.3, Offset = 0.1, Color = C(255, 160, 120), Decay = C(150, 70, 60), Glare = 0.6, Haze = 1.1 },
+{ ExposureCompensation = 0.2, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2, Brightness = 2.2, ShadowSoftness = 0.3, ClockTime = 17.5 }, 0.4)
+glossPreset("MidnightGloss", { Intensity = 1, Size = 32, Threshold = 0.75 }, { Intensity = 0.08, Spread = 0.6 },
+{ Brightness = -0.03, Contrast = 0.3, Saturation = 0.2, TintColor = C(200, 215, 255) },
+{ Density = 0.3, Offset = 0.1, Color = C(40, 50, 110), Decay = C(10, 15, 40), Glare = 0.3, Haze = 1 },
+{ ExposureCompensation = 0.4, EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 2.4, Brightness = 1.5, ShadowSoftness = 0.2, ClockTime = 0 }, 0.5)
+glossPreset("UltraVivid", { Intensity = 1.4, Size = 40, Threshold = 0.65 }, { Intensity = 0.3, Spread = 1 },
+{ Brightness = 0.03, Contrast = 0.35, Saturation = 0.9, TintColor = C(255, 250, 245) },
+{ Density = 0.15, Offset = 0.1, Color = C(200, 220, 255), Decay = C(120, 140, 180), Glare = 0.4, Haze = 0.6 },
+{ ExposureCompensation = 0.3, EnvironmentDiffuseScale = 1.2, EnvironmentSpecularScale = 2.2, Brightness = 3, ShadowSoftness = 0.3 }, 0.3)
+glossPreset("Dreamscape", { Intensity = 1.3, Size = 44, Threshold = 0.7 }, { Intensity = 0.3, Spread = 1 },
+{ Brightness = 0.04, Contrast = 0.05, Saturation = 0.4, TintColor = C(255, 235, 255) },
+{ Density = 0.4, Offset = 0.2, Color = C(230, 200, 255), Decay = C(170, 130, 220), Glare = 0.6, Haze = 1.6 },
+{ ExposureCompensation = 0.4, EnvironmentDiffuseScale = 1.2, EnvironmentSpecularScale = 1.8, Brightness = 2.5, ShadowSoftness = 0.8 }, 0.3)
 local function applyPreset(name)
 local p = PRESETS[name]
 if not p then return end
@@ -7787,7 +7873,7 @@ end
 table.insert(shutdownHooks, shadersOff)
 addHeader(shaderP, "PRESETS")
 addLabel(shaderP, "Roblox's full 'Future' lighting can't be switched on from a LocalScript, so true custom GLSL shaders aren't possible here. These presets stack every post effect Roblox allows (bloom, sun rays, color grading, depth of field, atmosphere, vignette, film grain, auto focus) and blend smoothly between looks. Try Future Lighting on executors that support it.")
-local SHADER_LIST = { "Off", "Cinematic", "Vibrant", "Realistic", "Sunset", "Dreamy", "Moonlight", "NeonNight", "Noir", "Vintage", "Arctic", "Toxic", "GoldenHour", "Cyberpunk", "Horror", "AnimePop", "Desert", "Underwater" }
+local SHADER_LIST = { "Off", "Cinematic", "Vibrant", "Realistic", "Sunset", "Dreamy", "Moonlight", "NeonNight", "Noir", "Vintage", "Arctic", "Toxic", "GoldenHour", "Cyberpunk", "Horror", "AnimePop", "Desert", "Underwater", "GlossyChrome", "WetNeon", "CrystalClear", "CandyGloss", "LuxeGold", "FrozenGlass", "SunsetGlass", "MidnightGloss", "UltraVivid", "Dreamscape" }
 local shIdx = 1
 local shBtn
 shBtn = addAction(shaderP, "Shader: Off (tap to change)", function()
@@ -7814,6 +7900,83 @@ addToggle(shaderP, "Depth of Field", function()
 dof.FarIntensity, dof.FocusDistance, dof.InFocusRadius = 0.25, 60, 40
 dof.Enabled = true
 end, function() dof.Enabled = false end)
+-- v37.77: glossy world + lots more shader customisation
+;(function()
+local GL = { on = false, amt = 0.18, orig = setmetatable({}, { __mode = "k" }), tok = 0 }
+local glConn
+local function glossPart(d)
+if d:IsA("BasePart") and not d:IsA("Terrain") then
+if GL.orig[d] == nil then GL.orig[d] = d.Reflectance end
+d.Reflectance = math.max(GL.orig[d], GL.amt) -- never makes an already shiny part duller
+end
+end
+local function glossAll()
+GL.tok += 1
+local my, n = GL.tok, 0
+for _, d in ipairs(workspace:GetDescendants()) do
+if my ~= GL.tok or not GL.on then return end
+glossPart(d)
+n += 1
+if n % 400 == 0 then task.wait() end
+end
+end
+local function glossOff()
+GL.on = false
+GL.tok += 1
+if glConn then glConn:Disconnect() glConn = nil end
+for d, v in pairs(GL.orig) do if d.Parent then d.Reflectance = v end end
+GL.orig = setmetatable({}, { __mode = "k" })
+end
+table.insert(shutdownHooks, glossOff)
+addHeader(shaderP, "GLOSSY LOOK")
+addLabel(shaderP, "Glossy World gives every part in the map a shiny reflective coat (only you see it, and it never makes a part duller). Combine it with the GlossyChrome / WetNeon / CrystalClear presets and the Gloss (Specular) slider below.")
+addToggle(shaderP, "Glossy World (parts reflect light)", function()
+GL.on = true
+if glConn then glConn:Disconnect() end
+glConn = workspace.DescendantAdded:Connect(function(d) if GL.on then glossPart(d) end end)
+task.spawn(glossAll)
+end, glossOff)
+addStepper(shaderP, "Gloss Amount (world)", 0.05, 0.6, 0.05, GL.amt, function(v)
+GL.amt = v
+if GL.on then task.spawn(glossAll) end
+end)
+local pulseConn, rbConn
+addToggle(shaderP, "Bloom Pulse (glow breathes)", function()
+if pulseConn then pulseConn:Disconnect() end
+bloom.Enabled = true
+local base = bloom.Intensity
+if base < 0.3 then base = 0.8 end
+pulseConn = RunService.RenderStepped:Connect(function() bloom.Intensity = base * (0.75 + 0.5 * math.sin(os.clock() * 2.2)) end)
+end, function() if pulseConn then pulseConn:Disconnect() pulseConn = nil end end)
+addToggle(shaderP, "Rainbow Tint (colour grade cycles)", function()
+if rbConn then rbConn:Disconnect() end
+grade.Enabled = true
+rbConn = RunService.RenderStepped:Connect(function() grade.TintColor = Color3.fromHSV((os.clock() * 0.1) % 1, 0.3, 1) end)
+end, function()
+if rbConn then rbConn:Disconnect() rbConn = nil end
+grade.TintColor = Color3.new(1, 1, 1)
+end)
+table.insert(shutdownHooks, function()
+if pulseConn then pulseConn:Disconnect() end
+if rbConn then rbConn:Disconnect() end
+end)
+addHeader(shaderP, "CUSTOMISE MORE")
+local tint = { 255, 255, 255 }
+local function applyTint() grade.Enabled = true grade.TintColor = Color3.fromRGB(tint[1], tint[2], tint[3]) end
+addStepper(shaderP, "Colour Brightness", -0.5, 0.5, 0.05, 0, function(v) grade.Enabled = true grade.Brightness = v end)
+addStepper(shaderP, "Tint Red", 0, 255, 15, 255, function(v) tint[1] = v applyTint() end)
+addStepper(shaderP, "Tint Green", 0, 255, 15, 255, function(v) tint[2] = v applyTint() end)
+addStepper(shaderP, "Tint Blue", 0, 255, 15, 255, function(v) tint[3] = v applyTint() end)
+addStepper(shaderP, "Bloom Size", 0, 56, 2, 24, function(v) bloom.Enabled = true bloom.Size = v end)
+addStepper(shaderP, "Bloom Threshold (low = more glow)", 0, 2, 0.05, 0.9, function(v) bloom.Enabled = true bloom.Threshold = v end)
+addStepper(shaderP, "Sun Ray Spread", 0, 1, 0.05, 0.7, function(v) rays.Enabled = true rays.Spread = v end)
+addStepper(shaderP, "Gloss (specular reflections)", 0, 3, 0.1, Lighting.EnvironmentSpecularScale, function(v) Lighting.EnvironmentSpecularScale = v end)
+addStepper(shaderP, "Ambient Light (diffuse)", 0, 2, 0.1, Lighting.EnvironmentDiffuseScale, function(v) Lighting.EnvironmentDiffuseScale = v end)
+addStepper(shaderP, "World Brightness", 0, 6, 0.25, Lighting.Brightness, function(v) Lighting.Brightness = v end)
+addStepper(shaderP, "Shadow Softness", 0, 1, 0.1, Lighting.ShadowSoftness, function(v) Lighting.ShadowSoftness = v end)
+addStepper(shaderP, "Time of Day", 0, 24, 0.5, Lighting.ClockTime, function(v) Lighting.ClockTime = v end)
+addStepper(shaderP, "Vignette (dark edges)", 0, 1, 0.05, 0, function(v) MOB.fx.vignette(v) end)
+end)()
 ;(function() -- v17 extras in their own scope (keeps the main chunk under the local limit)
 local afConn
 addToggle(shaderP, "Auto Focus DOF (follows crosshair)", function()
@@ -7898,6 +8061,7 @@ snd.Parent = SoundService
 local token = 0
 local current = ""
 local list = store.get("playlist", {})
+local HH_SONG = { name = "HH loading screen music", id = "95362043847473", builtin = true } -- v37.77: always first in the playlist
 local function fmt(s)
 s = math.floor(s)
 return string.format("%d:%02d", s // 60, s % 60)
@@ -7907,6 +8071,7 @@ local status = addLabel(musicP, "Enter an audio ID and press Play. Only you hear
 local timeLbl = addLabel(musicP, "0:00 / 0:00")
 local idBox = makeBox(musicP, "Audio ID (numbers)")
 local nameBox = makeBox(musicP, "Song name (for playlist)")
+idBox.Text = HH_SONG.id -- v37.77: the box starts with the HH loading screen music
 local function play(id, name)
 id = tostring(id):match("%d+")
 if not id then status.Text = "Type an audio ID first." return end
@@ -7943,6 +8108,20 @@ end)
 addAction(musicP, "Forward 10s", function()
 snd.TimePosition = math.min(snd.TimeLength, snd.TimePosition + 10)
 end)
+local autoNext = false
+local function cycle(dir)
+local combined = { HH_SONG }
+for _, s0 in ipairs(list) do combined[#combined + 1] = s0 end
+local idx = 0
+for ci, s0 in ipairs(combined) do if s0.name == current or s0.id == current then idx = ci end end
+idx = (idx - 1 + dir) % #combined + 1
+play(combined[idx].id, combined[idx].name)
+end
+snd.Ended:Connect(function() if autoNext and not snd.Looped then cycle(1) end end)
+addAction(musicP, "Play: HH loading screen music", function() play(HH_SONG.id, HH_SONG.name) end)
+addAction(musicP, "Previous Song", function() cycle(-1) end)
+addAction(musicP, "Next Song", function() cycle(1) end)
+addToggle(musicP, "Autoplay Next Song (playlist keeps going)", function() autoNext = true end, function() autoNext = false end)
 addToggle(musicP, "Loop", function() snd.Looped = true end, function() snd.Looped = false end)
 addStepper(musicP, "Volume", 0, 5, 0.25, 1, function(v) snd.Volume = v end)
 addStepper(musicP, "Speed", 0.25, 3, 0.25, 1, function(v) snd.PlaybackSpeed = v end)
@@ -7951,7 +8130,10 @@ local function rebuild()
 for _, c in ipairs(musicP:GetChildren()) do
 if c.Name == "SongRow" then c:Destroy() end
 end
-for i, s in ipairs(list) do
+local combined = { HH_SONG }
+for _, s0 in ipairs(list) do combined[#combined + 1] = s0 end
+for ci, s in ipairs(combined) do
+local i = ci - 1
 local row = Instance.new("Frame")
 row.Name = "SongRow"
 row.Size = UDim2.new(1, -12, 0, BTN_H)
@@ -7961,7 +8143,7 @@ local pb = Instance.new("TextButton")
 pb.Size = UDim2.new(1, -50, 1, 0)
 pb.BackgroundColor3 = OFF
 pb.BorderSizePixel = 0
-pb.Text = "> " .. s.name
+pb.Text = (s.builtin and "[HH] " or "> ") .. s.name
 pb.Font = FONT
 pb.TextSize = 15
 pb.TextColor3 = WHITE
@@ -7979,7 +8161,12 @@ xb.TextColor3 = WHITE
 xb.Parent = row
 block(xb, 2)
 pb.Activated:Connect(function() play(s.id, s.name) end)
+if s.builtin then
+xb.Text = "HH"
+xb.BackgroundColor3 = Color3.fromRGB(60, 60, 75)
+end
 xb.Activated:Connect(function()
+if s.builtin then return end -- the HH song is permanent
 table.remove(list, i)
 store.set("playlist", list)
 rebuild()
@@ -20828,6 +21015,15 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.77", {
+"Shaders: 10 new glossy / high-end presets (GlossyChrome, WetNeon, CrystalClear, CandyGloss, LuxeGold, FrozenGlass, SunsetGlass, MidnightGloss, UltraVivid, Dreamscape).",
+"New Glossy World toggle: every part reflects light (adjustable Gloss Amount, never makes a part duller). Bloom Pulse and Rainbow Tint toggles.",
+"14 new shader sliders: Colour Brightness, Tint R/G/B, Bloom Size/Threshold, Sun Ray Spread, Gloss (specular), Ambient, World Brightness, Shadow Softness, Time of Day, Vignette.",
+"Music tab: 'HH loading screen music' is now always the first song in the playlist (it can't be deleted) and the Audio ID box starts filled with it. New Previous / Next Song buttons and Autoplay Next Song.",
+"Glossy UI: a shine sheen on every menu button (Extra tab: toggle + Gloss Strength).",
+"Loading screen now follows ALL themes live: static colours, Rainbow and every animated theme (Fire, Aurora, Galaxy, Synthwave ...) change its colours while it is on screen.",
+"Extra tab: Loading Screen Music on/off and Loading Music Volume.",
+} },
 { "37.76", {
 "Boomerang Return Modes (5) for BOTH Part Orbit and Telekinesis: Curve Swing, Straight Snap, Spiral In, Zigzag Dash, Bounce Slingshot. Tap the new Return Mode button to cycle.",
 "Part Orbit OP extras: Barrage (all parts slam your cursor spot, steerable, then return), Auto Barrage, Orbit Around Mouse, Overdrive (speed pulses x1-x4), Breathing ring, Rainbow trails/glow, Freeze (hover in place), Turbo Magnet.",
@@ -21366,9 +21562,9 @@ local loadMusic = Instance.new("Sound")
 loadMusic.Name = "HH_LoadingLoop"
 loadMusic.SoundId = "rbxassetid://95362043847473"
 loadMusic.Looped = true
-loadMusic.Volume = 0.6
+loadMusic.Volume = store.get("loadMusicVol", 0.6)
 loadMusic.Parent = SoundService
-pcall(function() loadMusic:Play() end)
+pcall(function() if store.get("loadMusicOn", true) then loadMusic:Play() end end)
 MOB.loadSound = loadMusic -- v37.64: the loader's equalizer reads its loudness
 function MOB.stopLoadMusic()
 local m = loadMusic
@@ -21647,6 +21843,67 @@ local status = mkSmall(-26)
 local pct = mkSmall(24)
 status.Text = "Starting..."
 pct.Text = "0%"
+do -- v37.77: the loading screen follows your menu theme LIVE (static colours, Rainbow and every animated theme)
+MOB.loadReady = false
+local cur = accent
+local marked, grads = {}, {}
+local function check(d)
+if not d.Parent then return end
+if d:IsA("GuiObject") and d ~= fill and d.BackgroundColor3 == cur then marked[#marked + 1] = { d, "BackgroundColor3", cur } end
+if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.TextColor3 == cur then marked[#marked + 1] = { d, "TextColor3", cur } end
+if d:IsA("UIStroke") and d.Color == cur then marked[#marked + 1] = { d, "Color", cur } end
+if d:IsA("UIGradient") and d ~= grad and d ~= fillGradient then
+for _, k in ipairs(d.Color.Keypoints) do
+if k.Value == cur then grads[#grads + 1] = d break end
+end
+end
+end
+for _, d in ipairs(ls:GetDescendants()) do check(d) end
+ls.DescendantAdded:Connect(function(d) task.defer(check, d) end)
+local purgeT = 0
+local rc = RunService.RenderStepped:Connect(function(dt)
+if unloaded then return end
+local nc = ACCENT
+if nc ~= cur then
+for i = #marked, 1, -1 do
+local m = marked[i]
+if m[1].Parent then
+if m[1][m[2]] == m[3] then m[1][m[2]] = nc m[3] = nc end
+else
+table.remove(marked, i)
+end
+end
+for i = #grads, 1, -1 do
+local gd = grads[i]
+if gd.Parent then
+local kps, changed = {}, false
+for j, k in ipairs(gd.Color.Keypoints) do
+if k.Value == cur then kps[j] = ColorSequenceKeypoint.new(k.Time, nc) changed = true else kps[j] = k end
+end
+if changed then gd.Color = ColorSequence.new(kps) end
+else
+table.remove(grads, i)
+end
+end
+grad.Color = ColorSequence.new(Color3.fromRGB(6, 6, 9), nc:Lerp(BLACK, 0.82))
+fillGradient.Color = ColorSequence.new({
+ColorSequenceKeypoint.new(0, nc:Lerp(BLACK, 0.12)),
+ColorSequenceKeypoint.new(0.5, nc:Lerp(WHITE, 0.18)),
+ColorSequenceKeypoint.new(1, nc),
+})
+if not MOB.loadReady then fill.BackgroundColor3 = nc end
+cur = nc
+accent = nc -- everything the loader builds from now on uses the live colour too
+end
+if MOB.loadReady then fill.BackgroundColor3 = cur:Lerp(WHITE, 0.5 + 0.5 * math.sin(os.clock() * 6.3)) end
+purgeT += dt
+if purgeT > 1 then -- drop finished sparks from the list
+purgeT = 0
+for i = #marked, 1, -1 do if not marked[i][1].Parent then table.remove(marked, i) end end
+end
+end)
+ls.Destroying:Connect(function() rc:Disconnect() end)
+end
 ;(function(bgf, holder, barBack, fill, accent, ls, TS2)
 local glow = Instance.new("Frame")
 glow.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -22315,7 +22572,7 @@ if waitLeft > 0 then task.wait(waitLeft) end
 if not ls.Parent or unloaded then return end
 if MOB.scramble then MOB.scramble(status, "READY - CLICK TO ENTER") else status.Text = "READY - CLICK TO ENTER" end
 pct.Text = "100%"
-TweenService:Create(fill, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundColor3 = WHITE }):Play()
+MOB.loadReady = true -- v37.77: the bar pulse is driven by the live theme loop now
 local goBtn = Instance.new("TextButton")
 goBtn.Name = "HH_GoToMenu"
 goBtn.AnchorPoint = Vector2.new(0.5, 0.5)
