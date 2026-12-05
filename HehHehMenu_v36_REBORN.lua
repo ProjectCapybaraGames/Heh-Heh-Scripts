@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "38.01", -- << CHANGE THIS to the new version number (e.g. "38.02")
+version = "39.99", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -175,6 +175,24 @@ MOB.limExtraKey = store.get("hhLimExtraKey", false) == true
 MOB.limAll = MOB.limAllKey and store.get("hhLimAllOn", false) == true
 MOB.limOff = MOB.limExtraKey and store.get("hhLimExtraOn", false) == true
 MOB.TS = game:GetService("TweenService")
+do -- v38.02: Animation Speed. GUI tweens are scaled through this proxy; world tweens (parts, camera) and looping tweens are never touched
+local real = MOB.TS
+local sp = tonumber(store.get("animSpd", 1)) or 1
+MOB.animK = (sp <= 0) and 0 or 1 / sp
+MOB.TS = setmetatable({
+Create = function(_, inst, info, props)
+local k = MOB.animK or 1
+if k ~= 1 and typeof(info) == "TweenInfo" and info.RepeatCount == 0 and typeof(inst) == "Instance" and (inst:IsA("GuiBase2d") or inst:IsA("UIComponent")) then
+info = TweenInfo.new(info.Time * k, info.EasingStyle, info.EasingDirection, 0, info.Reverses, info.DelayTime * k)
+end
+return real:Create(inst, info, props)
+end,
+}, { __index = function(_, key)
+local v = real[key]
+if type(v) == "function" then return function(_, ...) return v(real, ...) end end
+return v
+end })
+end
 MOB.USE_GETHUI = true -- true: put the menu in the executor's hidden GUI folder (games can't delete it). false: PlayerGui.
 
 do -- v36.3 CREDIT GUARD: if the credits are edited, the script kicks you EVERY time with "Dont change credits"
@@ -184,6 +202,19 @@ for i = 1, #t do h = (h * 33 + string.byte(t, i)) % 2147483629 end
 return h
 end
 MOB.CREATOR = "Heh666_Heh777"
+MOB.uiConns = {}
+function MOB.uiSig(sig) -- v39.99: menu-only input connections are released when the menu is shut off
+return { Connect = function(_, fn) local c = sig:Connect(fn) table.insert(MOB.uiConns, c) return c end }
+end
+MOB.dev = { list = {}, errors = 0, max = 60 }
+function MOB.dev.add(msg)
+local D = MOB.dev
+table.insert(D.list, 1, { os.date("%H:%M:%S"), tostring(msg) })
+D.errors += 1
+while #D.list > D.max do table.remove(D.list) end
+if D.refresh then task.defer(D.refresh) end
+end
+function MOB.dev.warn(msg) MOB.dev.add(msg) warn(msg) end
 MOB.CREDIT = "Made by: " .. MOB.CREATOR
 local H_CREATOR, H_CREDIT = 1723129586, 1480174270
 local labels, stopped = {}, false
@@ -235,6 +266,7 @@ if not MOB.creditCheck(false) then return end
 end
 MOB.userScale = store.get("menuSize", 1)
 MOB.fxOn = store.get("uiFx", true) -- v36.3: ripples, open burst, tab sparks
+MOB.fxK = tonumber(store.get("fxK", 1)) or 1 -- v38.02: UI Effect Intensity (0 - 2)
 MOB.themeSpeed = store.get("themeSpeed", 1)
 
 -- PER-GAME SAVED SETTINGS (v29): every switch / stepper / dropdown inside a game's section is saved under that game's own key
@@ -426,7 +458,7 @@ Debris:AddItem(p, life + 0.1)
 end
 end
 function MOB.uiPixels(host, col)
-for i = 1, 8 do
+for i = 1, math.floor(8 * (MOB.fxK or 1) + 0.5) do
 local f = Instance.new("Frame")
 f.AnchorPoint = Vector2.new(0.5, 0.5)
 f.Position = UDim2.new(1, -29, 0.5, 0)
@@ -435,7 +467,7 @@ f.Size = UDim2.fromOffset(sz, sz)
 f.BackgroundColor3 = (i % 2 == 0) and Color3.new(1, 1, 1) or (col or ON)
 f.BorderSizePixel = 0
 f.ZIndex = 20
-f.Parent = host
+f.Parent = host:FindFirstChild("Deco") or host
 MOB.TS:Create(f, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 Position = UDim2.new(1, -29 + math.random(-34, 34), 0.5, math.random(-18, 18)), BackgroundTransparency = 1,
 }):Play()
@@ -452,7 +484,7 @@ r.AnchorPoint = Vector2.new(0.5, 0.5)
 r.Position = UDim2.new(px, 0, 0.5, 0)
 r.Size = UDim2.fromOffset(6, 6)
 r.BackgroundColor3 = Color3.new(1, 1, 1)
-r.BackgroundTransparency = 0.7
+r.BackgroundTransparency = math.clamp(1 - 0.3 * (MOB.fxK or 1), 0.4, 1)
 r.BorderSizePixel = 0
 r.Active = false
 r.ZIndex = 3
@@ -582,7 +614,7 @@ function MOB.fit() -- auto scale: the window grows / shrinks to fit any screen (
 local v = MOB.vps()
 local fitS = math.min((v.X - 16) / DESIGN_W, (v.Y - 56) / DESIGN_H) -- never bigger than the screen
 local refS = math.min(v.X / 1920, v.Y / 1080) * 1.4 -- v36: scales with the screen's resolution (1080p = 1.4, 4K = 2.2+, small laptops shrink)
-local s = math.min(fitS, refS) * (MOB.userScale or 1)
+local s = math.min(math.min(fitS, refS) * (MOB.userScale or 1), fitS) -- the window can never be sized past the screen
 return math.clamp(s, 0.4, IS_TOUCH and 1.4 or 2.4)
 end
 local main = Instance.new("Frame")
@@ -938,12 +970,23 @@ b.BackgroundColor3 = (n == name) and ACCENT or Color3.fromRGB(30, 30, 35)
 local sk = b:FindFirstChildOfClass("UIStroke")
 if sk then sk.Color = BLACK sk.Thickness = 2 end
 b.TextColor3 = (n == name) and BLACK or WHITE
-local ar = b:FindFirstChild("TabArrow")
-if ar then ar.Visible = (n == name) end
+local ar = b:FindFirstChild("TabArrow", true)
+if ar then
+local on = (n == name)
+if on and not ar.Visible and MOB.fxOn and (MOB.fxK or 1) > 0 then
+ar.Position = UDim2.new(1, 8, 0.5, 0)
+MOB.TS:Create(ar, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = UDim2.new(1, -4, 0.5, 0) }):Play()
+elseif not on or not ar.Visible then
+ar.Position = UDim2.new(1, -4, 0.5, 0)
+end
+ar.Visible = on
+end
 end
 if MOB.tabFlash then MOB.tabFlash(tabButtons[name]) end
 if MOB.pageSweep then MOB.pageSweep() end
 if name == "Anims" and showRigPrompt then showRigPrompt(false) end
+if name == "Notifications" and MOB.NC and MOB.NC.open then MOB.NC.open() end
+if name == "Dev Console" and MOB.dev and MOB.dev.refresh then MOB.dev.refresh() end
 end
 local function newTab(name)
 local b = Instance.new("TextButton")
@@ -956,7 +999,7 @@ b.TextSize = 15
 b.TextColor3 = WHITE
 b.TextScaled = true
 b.ZIndex = 2
-do local c = Instance.new("UITextSizeConstraint") c.MaxTextSize, c.MinTextSize = 15, 8 c.Parent = b end
+do local c = Instance.new("UITextSizeConstraint") c.MaxTextSize, c.MinTextSize = 15, 7 c.Parent = b end
 b.Parent = tabBar
 block(b, 2)
 MOB.shine(b)
@@ -967,15 +1010,15 @@ tabButtons[name] = b
 do -- v36.1 look: left-aligned tab, hover tint, arrow marker on the selected tab
 b.TextXAlignment = Enum.TextXAlignment.Left
 local tp = Instance.new("UIPadding")
-tp.PaddingLeft = UDim.new(0, 12)
-tp.PaddingRight = UDim.new(0, 18)
+tp.PaddingLeft = UDim.new(0, 8)
+tp.PaddingRight = UDim.new(0, 20) -- v39.00: the arrow / badge live in this strip, the text never reaches it
 tp.Parent = b
-MOB.unpad(b, 12, 18) -- v36.32: shine / bevel frames now cover the whole tab (the padding used to shrink them)
+local tabDeco = MOB.unpad(b, 8, 20) -- v36.32: shine / bevel frames now cover the whole tab (the padding used to shrink them)
 local ar = Instance.new("TextLabel")
 ar.Name = "TabArrow"
 ar.AnchorPoint = Vector2.new(1, 0.5)
-ar.Position = UDim2.new(1, -5, 0.5, 0)
-ar.Size = UDim2.fromOffset(14, 16)
+ar.Position = UDim2.new(1, -4, 0.5, 0)
+ar.Size = UDim2.fromOffset(12, 16)
 ar.BackgroundTransparency = 1
 ar.Font = FONT
 ar.TextSize = 16
@@ -983,7 +1026,7 @@ ar.Text = ">"
 ar.TextColor3 = BLACK
 ar.Visible = false
 ar.ZIndex = b.ZIndex + 3
-ar.Parent = b
+ar.Parent = tabDeco -- v39.00: UIPadding shifted the arrow onto the text; the unpadded Deco layer keeps it at the true right edge
 local htw
 local function hov(c, t)
 if htw then htw:Cancel() end
@@ -1067,7 +1110,9 @@ MOB.srvP = newTab("Server Finder") -- v37.98: find / join servers by ping, playe
 local extraP = newTab("Extra")
 MOB.perfP = newTab("Performance") -- v37.64: third from the bottom (RAM, FPS, ping and more)
 MOB.profileP = newTab("Profile Manager") -- v36.32: second from the bottom
+MOB.ncP = newTab("Notifications")
 local settingsP = newTab("Settings")
+MOB.devP = newTab("Dev Console")
 MOB.logP = newTab("Update Log") -- v37.74: the very last tab
 local THEMES = {
 { "Red", Color3.fromRGB(230, 40, 40) },
@@ -1134,6 +1179,14 @@ pal("Pastel Dream", C(255, 188, 217), C(190, 170, 255), C(150, 235, 255), C(190,
 pal("Blood Moon", C(150, 0, 20), C(255, 60, 40), C(90, 0, 10))
 pal("Neon City", C(255, 20, 147), C(0, 255, 255), C(252, 238, 10))
 pal("Toxic Rain", C(140, 255, 0), C(0, 200, 120), C(20, 90, 30))
+pal("Neon Lights", C(255, 0, 170), C(0, 255, 200), C(120, 0, 255)) -- v38.02: neon / futuristic / clean / colorful additions
+pal("Tron", C(0, 238, 255), C(0, 120, 255), C(220, 255, 255))
+pal("Holo", C(120, 255, 255), C(180, 140, 255), C(255, 160, 230))
+pal("Rainbow Pastel", C(255, 170, 170), C(255, 230, 150), C(170, 255, 190), C(160, 210, 255), C(220, 170, 255))
+pal("Chrome", C(255, 255, 255), C(150, 155, 165), C(225, 230, 240))
+table.insert(THEMES, { "Clean Blue", C(96, 165, 250) })
+table.insert(THEMES, { "Clean Mint", C(110, 231, 183) })
+table.insert(THEMES, { "Clean Slate", C(148, 163, 184) })
 local tokens = {}
 function MOB.saveSoon(k, v) -- one disk write after you stop holding a stepper
 tokens[k] = (tokens[k] or 0) + 1
@@ -1190,7 +1243,7 @@ c = p[i0 % #p + 1]:Lerp(p[(i0 + 1) % #p + 1], x - i0)
 end
 if c then
 f += 1
-setBorder(c)
+if main.Visible or f % 8 == 0 then setBorder(c) end -- v38.02: no per-frame repaint while hidden
 if f % (main.Visible and 4 or 8) == 0 then applyAccent(c) end
 end
 end
@@ -1206,7 +1259,21 @@ local TONES = {
 { "Violet Night", Color3.fromRGB(22, 10, 36) }, { "Mocha", Color3.fromRGB(30, 20, 12) },
 { "Ruby", Color3.fromRGB(36, 6, 10) }, { "Plum", Color3.fromRGB(30, 10, 30) }, { "Deep Teal", Color3.fromRGB(6, 26, 28) },
 { "Graphite", Color3.fromRGB(38, 38, 40) }, { "Olive", Color3.fromRGB(24, 26, 10) }, { "Ink Blue", Color3.fromRGB(8, 10, 40) },
+{ "Neon Black", Color3.fromRGB(3, 3, 10) }, { "Cyber Blue", Color3.fromRGB(4, 16, 34) }, { "Hologram", Color3.fromRGB(8, 24, 32) },
+{ "Frost", Color3.fromRGB(36, 42, 52) }, { "Cloud", Color3.fromRGB(40, 44, 50) },
 }
+function MOB.hexToC3(hx) -- v38.02: 3 or 6 digit hex -> Color3 (nil if invalid)
+hx = string.gsub(tostring(hx or ""), "[^%x]", "")
+if #hx == 3 then hx = string.gsub(hx, "(%x)", "%1%1") end
+local r, g, b = tonumber(string.sub(hx, 1, 2), 16), tonumber(string.sub(hx, 3, 4), 16), tonumber(string.sub(hx, 5, 6), 16)
+if #hx ~= 6 or not r or not g or not b then return nil end
+return Color3.fromRGB(r, g, b)
+end
+function MOB.toneCap(c) -- keep window tones dark enough that white text stays readable
+return Color3.new(math.min(c.R, 44 / 255), math.min(c.G, 44 / 255), math.min(c.B, 44 / 255))
+end
+MOB.customTone = { "Custom Tone", MOB.toneCap(MOB.hexToC3(store.get("toneHex", "14141E")) or Color3.fromRGB(20, 20, 30)) }
+table.insert(TONES, MOB.customTone)
 MOB.TONES = TONES
 MOB.tone = store.get("menuTone", "Carbon")
 MOB.bgId = tostring(store.get("bgImageId", ""))
@@ -1381,7 +1448,7 @@ dragging, startIn = i, i.Position
 startC = main.AbsolutePosition + main.AbsoluteSize / 2
 end
 end)
-UIS.InputChanged:Connect(function(i)
+MOB.uiSig(UIS.InputChanged):Connect(function(i)
 if not dragging then return end
 if i == dragging or (dragging.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement) then
 local d = i.Position - startIn
@@ -1392,7 +1459,7 @@ local cy = math.clamp(startC.Y + d.Y, sy / 2, math.max(sy / 2, v.Y - 50 + sy / 2
 main.Position = UDim2.fromScale(cx / v.X, cy / v.Y)
 end
 end)
-UIS.InputEnded:Connect(function(i)
+MOB.uiSig(UIS.InputEnded):Connect(function(i)
 if dragging and (i == dragging or (isPress(i) and dragging.UserInputType == Enum.UserInputType.MouseButton1)) then
 dragging = nil
 end
@@ -1460,7 +1527,7 @@ MOB.hhMoved = false
 d = { s = i.Position, x = hh.Position.X.Offset, y = hh.Position.Y.Offset, moved = false }
 end
 end)
-UIS.InputChanged:Connect(function(i)
+MOB.uiSig(UIS.InputChanged):Connect(function(i)
 if d and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
 local delta = i.Position - d.s
 if delta.Magnitude > 10 then d.moved = true MOB.hhMoved = true end
@@ -1471,12 +1538,12 @@ hh.Position = UDim2.fromOffset(math.clamp(d.x + delta.X, 0, math.max(0, v.X - hs
 end
 end
 end)
-UIS.InputEnded:Connect(function(i)
+MOB.uiSig(UIS.InputEnded):Connect(function(i)
 if d and isPress(i) then d = nil end
 end)
 end
 closeBtn.Activated:Connect(function() MOB.setMenu(false) end)
-UIS.InputBegan:Connect(function(i, gp)
+MOB.uiSig(UIS.InputBegan):Connect(function(i, gp)
 if not gp and MOB.ready and i.KeyCode == Enum.KeyCode.RightShift then MOB.setMenu(not main.Visible) end
 end)
 do
@@ -1686,6 +1753,7 @@ toastHost.BorderSizePixel = 0
 toastHost.Active = false
 toastHost.ZIndex = 50
 toastHost.Parent = gui
+MOB.toastHost = toastHost
 local toasts = {}
 local function toastLayout()
 for i, t in ipairs(toasts) do
@@ -1705,8 +1773,52 @@ MOB.TS:Create(t.bar, fade, { BackgroundTransparency = 1 }):Play()
 Debris:AddItem(t.f, 0.4)
 toastLayout()
 end
+local NC = { list = {}, rows = {}, unread = 0, max = 40, dirty = false,
+dur = math.clamp(tonumber(store.get("ncDur", 1.5)) or 1.5, 0.5, 10), sound = store.get("ncSound", true) ~= false, alert = store.get("ncAlert", true) ~= false }
+MOB.NC = NC
+local NC_KEYS = { "saved", "loaded", "setting", "profile", "theme", "preset", "reset", "cleared", "import", "export", "hex", "error", "picture", "auto save", "favorite", "type a" }
+function NC.viewing() return main.Visible and currentTab == "Notifications" end
+function NC.touch()
+if not NC.dirty then
+NC.dirty = true
+task.defer(function()
+NC.dirty = false
+if NC.refresh then NC.refresh() end
+end)
+end
+end
+function NC.add(text, color) -- menu notices only (saved settings, profile actions, errors); gameplay toasts are not recorded
+text = tostring(text)
+local low = string.lower(text)
+local menu = false
+for _, k in ipairs(NC_KEYS) do
+if string.find(low, k, 1, true) then menu = true break end
+end
+if not menu then return end
+local now = os.clock()
+color = color or ACCENT
+for i, e in ipairs(NC.list) do
+if e.text == text and now - e.t < 3 then -- same notice again: merge, no new sound
+e.n += 1
+e.t, e.time, e.color = now, os.date("%H:%M:%S"), color
+if e.seen and not NC.viewing() and NC.alert then e.seen = false NC.unread += 1 end
+table.remove(NC.list, i)
+table.insert(NC.list, 1, e)
+NC.touch()
+return
+end
+end
+local seen = NC.viewing() or not NC.alert
+table.insert(NC.list, 1, { text = text, color = color, n = 1, t = now, time = os.date("%H:%M:%S"), seen = seen })
+if not seen then NC.unread += 1 end
+while #NC.list > NC.max do table.remove(NC.list) end
+if NC.sound and NC.alert then sfx("toast") end
+NC.touch()
+end
 function MOB.toast(text, color)
+NC.add(text, color)
 if not SETTINGS.toasts then return end
+if MOB.placeToasts then MOB.placeToasts() end
 local sk = color or ACCENT -- stroke + bar colour
 color = color or WHITE
 local top = toasts[1]
@@ -1714,7 +1826,7 @@ if top and not top.dead and top.text == text then -- same notice again: just kee
 top.tok += 1
 local my = top.tok
 top.f.TextColor3 = color
-task.delay(1.5, function() if top.tok == my then toastKill(top) end end)
+task.delay(NC.dur, function() if top.tok == my then toastKill(top) end end)
 return
 end
 local f = Instance.new("TextLabel")
@@ -1751,7 +1863,7 @@ table.insert(toasts, 1, t)
 while #toasts > 3 do toastKill(toasts[#toasts]) end
 MOB.TS:Create(f, TweenInfo.new(0.15), { TextTransparency = 0 }):Play()
 toastLayout()
-task.delay(1.5, function() if t.tok == 0 then toastKill(t) end end)
+task.delay(NC.dur, function() if t.tok == 0 then toastKill(t) end end)
 end
 local ms = Instance.new("UIScale")
 ms.Scale = MOB.fit()
@@ -1793,12 +1905,42 @@ for _, o in ipairs(gui:GetChildren()) do pcall(hook, o) end
 gui.ChildAdded:Connect(function(o) task.defer(function() pcall(hook, o) end) end)
 end
 local mk, busyUntil = 0, 0
+function MOB.afterFit() -- keep the window fully on screen and park the notices beside it, never on top of it
+local v = gui.AbsoluteSize
+local k = ms.Scale
+local sx, sy = main.Size.X.Offset * k, main.Size.Y.Offset * k
+if v.X > 0 and v.Y > 0 then
+local px, py = main.Position.X.Scale * v.X + main.Position.X.Offset, main.Position.Y.Scale * v.Y + main.Position.Y.Offset
+px = math.clamp(px, math.min(sx / 2, v.X / 2), math.max(v.X - sx / 2, v.X / 2))
+py = math.clamp(py, math.min(sy / 2, v.Y / 2), math.max(v.Y - sy / 2, v.Y / 2))
+main.Position = UDim2.fromScale(px / v.X, py / v.Y)
+end
+if MOB.placeToasts then MOB.placeToasts() end
+end
+function MOB.placeToasts()
+local th = MOB.toastHost
+if not th then return end
+local v = gui.AbsoluteSize
+local k = ms.Scale
+local sx, sy = main.Size.X.Offset * k, main.Size.Y.Offset * k
+local cx = main.Position.X.Scale * v.X + main.Position.X.Offset
+local cy = main.Position.Y.Scale * v.Y + main.Position.Y.Offset
+local y = 56
+if main.Visible then
+local top, bot = cy - sy / 2, cy + sy / 2
+if top >= 106 then y = top - 104
+elseif v.Y - bot >= 106 then y = bot + 6
+else y = 4 end
+end
+th.Position = UDim2.new(0, math.clamp(cx, math.min(320, v.X / 2), math.max(v.X - 320, v.X / 2)), 0, y)
+end
 local function refit()
 if os.clock() < busyUntil then return end
 ms.Scale = MOB.fit()
 if MOB.onFit then MOB.onFit(ms.Scale) end
 if MOB.hhFit then MOB.hhFit(ms.Scale) end
 if MOB.hudFit then MOB.hudFit() end
+MOB.afterFit()
 end
 local function watchCam()
 local cam = workspace.CurrentCamera
@@ -1808,11 +1950,31 @@ watchCam()
 workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function() watchCam() refit() end)
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit) -- also fires on rotate / resize when the camera signal doesn't
 MOB.forceFit = function() ms.Scale = MOB.fit() if MOB.onFit then MOB.onFit(ms.Scale) end if MOB.hhFit then MOB.hhFit(ms.Scale) end
-if MOB.hudFit then MOB.hudFit() end end
+if MOB.hudFit then MOB.hudFit() end MOB.afterFit() end
 function MOB.openFx() -- v36.3: pixel burst off the edges, a scan sweep and a border pulse
-if not MOB.fxOn then return end
+if not MOB.fxOn or (MOB.fxK or 1) <= 0 then return end
 local W, H = DESIGN_W, DESIGN_H
-for i = 1, 16 do
+do -- v39.00: a soft accent bloom ring that expands past the window edge
+local rg = Instance.new("Frame")
+rg.AnchorPoint = Vector2.new(0.5, 0.5)
+rg.Position = UDim2.fromScale(0.5, 0.5)
+rg.Size = UDim2.fromScale(1, 1)
+rg.BackgroundTransparency = 1
+rg.BorderSizePixel = 0
+rg.Active = false
+rg.ZIndex = 29
+local rs = Instance.new("UIStroke")
+rs.LineJoinMode = Enum.LineJoinMode.Miter
+rs.Thickness = 3
+rs.Color = ACCENT
+rs.Transparency = 0.25
+rs.Parent = rg
+rg.Parent = main
+MOB.TS:Create(rg, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.new(1, 26, 1, 26) }):Play()
+MOB.TS:Create(rs, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Transparency = 1 }):Play()
+Debris:AddItem(rg, 0.6)
+end
+for i = 1, math.floor(16 * math.min(MOB.fxK or 1, 1.5) + 0.5) do
 local f = Instance.new("Frame")
 f.AnchorPoint = Vector2.new(0.5, 0.5)
 local sz = math.random(3, 7)
@@ -1845,6 +2007,7 @@ MOB.TS:Create(stroke, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDire
 end
 function MOB.setMenu(v)
 if v ~= main.Visible then sfx(v and "open" or "close") end
+if MOB.slideTw then MOB.slideTw:Cancel() MOB.slideTw = nil if MOB.slideHome then main.Position = MOB.slideHome end end -- v39.00: never leave the window stuck mid-slide
 if v and not main.Visible then task.defer(MOB.openFx) end
 mk += 1
 local my = mk
@@ -1853,8 +2016,17 @@ task.delay(0.5, refit)
 local fit = MOB.fit()
 if v then
 main.Visible = true
-ms.Scale = fit * 0.9
-MOB.TS:Create(ms, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = fit }):Play()
+ms.Scale = fit * 0.92
+MOB.TS:Create(ms, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = fit }):Play()
+if MOB.fxOn and (MOB.fxK or 1) > 0 and (MOB.animK or 1) > 0 then -- v39.00: the window also rises into place
+local home = main.Position
+MOB.slideHome = home
+main.Position = home + UDim2.fromOffset(0, 14)
+local st = MOB.TS:Create(main, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = home })
+MOB.slideTw = st
+st.Completed:Connect(function() if MOB.slideTw == st then MOB.slideTw = nil end end)
+st:Play()
+end
 elseif main.Visible then
 if MOB.onClose then MOB.onClose() end
 local tw = MOB.TS:Create(ms, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = fit * 0.9 })
@@ -1959,8 +2131,15 @@ acc(hb)
 hb.Parent = b
 b.MouseEnter:Connect(function() MOB.TS:Create(hb, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, 2) }):Play() end)
 b.MouseLeave:Connect(function() MOB.TS:Create(hb, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Size = UDim2.new(0, 0, 0, 2) }):Play() end)
+do -- v39.00: pressed feedback, the underline thickens while the button is held
+local over = false
+b.MouseEnter:Connect(function() over = true end)
+b.MouseLeave:Connect(function() over = false end)
+b.MouseButton1Down:Connect(function() if over then MOB.TS:Create(hb, TweenInfo.new(0.06), { Size = UDim2.new(1, 0, 0, 5) }):Play() end end)
+b.MouseButton1Up:Connect(function() if over then MOB.TS:Create(hb, TweenInfo.new(0.12), { Size = UDim2.new(1, 0, 0, 2) }):Play() end end)
+end
 b.Activated:Connect(function()
-if not MOB.fxOn or not b.Parent then return end
+if not MOB.fxOn or not b.Parent or (MOB.fxK or 1) <= 0 then return end
 sfx("sparkle")
 local fl = Instance.new("Frame")
 fl.Name = "ClickFlash"
@@ -1973,7 +2152,7 @@ fl.ZIndex = b.ZIndex + 2
 fl.Parent = b:FindFirstChild("Deco") or b -- v37.78: full width, even with padding
 MOB.TS:Create(fl, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
 Debris:AddItem(fl, 0.3)
-for k = 1, 6 do
+for k = 1, math.floor(6 * math.min(MOB.fxK or 1, 1.5) + 0.5) do
 local sq = Instance.new("Frame")
 local sz = math.random(3, 5)
 sq.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2223,7 +2402,7 @@ do
 local CC = MOB.CC
 if type(CC.favs) ~= "table" then CC.favs = {} end
 if type(CC.recent) ~= "table" then CC.recent = {} end
-local SKIP = { ["Settings"] = true, ["Profile Manager"] = true, ["Command Center"] = true }
+local SKIP = { ["Settings"] = true, ["Profile Manager"] = true, ["Command Center"] = true, ["Dev Console"] = true, ["Notifications"] = true }
 local GOLD, DARK, GREY = Color3.fromRGB(255, 200, 40), Color3.fromRGB(25, 25, 25), Color3.fromRGB(120, 120, 120)
 local function tabOf(p)
 for n, pg in pairs(pages) do
@@ -2357,7 +2536,7 @@ else
 sfx("click")
 local ok, err = pcall(it.obj)
 if not ok then
-warn("[HehHehMenu] " .. it.name .. " failed: " .. tostring(err))
+MOB.dev.warn("[HehHehMenu] " .. it.name .. " failed: " .. tostring(err))
 if MOB.toast then MOB.toast(it.name .. " hit an error", Color3.fromRGB(255, 120, 120)) end
 end
 end
@@ -2480,7 +2659,7 @@ local ok, err = pcall(function()
 if t.on then onFn() elseif offFn then offFn() end
 end)
 if not ok then
-warn("[HehHehMenu] " .. name .. " failed: " .. tostring(err))
+MOB.dev.warn("[HehHehMenu] " .. name .. " failed: " .. tostring(err))
 if t.on then
 t.on = false
 btn.Text = name .. ": OFF"
@@ -2556,7 +2735,7 @@ if ccIt then MOB.CC.used(ccIt.id) end
 local ok, err = pcall(fn, ...)
 if pmC then MOB.PM.put(pmC, pmCurChoice(b.Text)) end
 if not ok then
-warn("[HehHehMenu] " .. text .. " failed: " .. tostring(err))
+MOB.dev.warn("[HehHehMenu] " .. text .. " failed: " .. tostring(err))
 if MOB.toast then MOB.toast(text .. " hit an error", Color3.fromRGB(255, 120, 120)) end
 end
 end)
@@ -2921,6 +3100,21 @@ tr:Play(0.2)
 FLYCFG.track, FLYCFG.trackChar = tr, h.Parent
 end
 end
+function FLYCFG.gust(vol, rate, dur) -- a soft rush of wind that swells and fades (start / stop / boost / sonic)
+if not SETTINGS.sfx then return end
+local w = Instance.new("Sound")
+w.SoundId = "rbxasset://sounds/action_falling.ogg"
+w.Looped = true
+w.Volume = 0
+w.PlaybackSpeed = rate * (0.94 + math.random() * 0.12)
+w.Parent = SoundService
+w:Play()
+TS:Create(w, TweenInfo.new(dur * 0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), { Volume = SETTINGS.vol * vol }):Play()
+task.delay(dur * 0.35, function()
+if w.Parent then TS:Create(w, TweenInfo.new(dur * 0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.In), { Volume = 0 }):Play() end
+end)
+Debris:AddItem(w, dur + 0.2)
+end
 local flyFx = {}
 local flyVel = Vector3.zero
 local flyActive = false
@@ -3135,14 +3329,27 @@ end
 local function flyKillTracks(h)
 local an = h:FindFirstChildOfClass("Animator")
 if an then
+local tool = h.Parent and h.Parent:FindFirstChildOfClass("Tool") -- v38.02: with a tool held, only stop the default walk/idle/fall tracks so swings keep playing
 for _, tr in ipairs(an:GetPlayingAnimationTracks()) do
+local pr = tr.Priority
+if not tool or pr == Enum.AnimationPriority.Core or pr == Enum.AnimationPriority.Idle or pr == Enum.AnimationPriority.Movement then
 pcall(function() tr:Stop(0.1) end)
+end
 end
 end
 end
 padButton("STOP", 70, 0, function() flyBrake = true end, function() flyBrake = false end)
 function stopFly()
 FLYCFG.sharedStop()
+if flyActive then FLYCFG.gust(0.35, 0.75, 0.8) end -- v38.02
+do
+local w = FLYCFG.wind
+FLYCFG.wind = nil
+if w then
+pcall(function() TS:Create(w, TweenInfo.new(0.35), { Volume = 0 }):Play() end)
+task.delay(0.4, function() pcall(function() w:Stop() w:Destroy() end) end)
+end
+end
 if flyConn then flyConn:Disconnect() flyConn = nil end
 if bv then bv:Destroy() bv = nil end
 if bg then bg:Destroy() bg = nil end
@@ -3171,6 +3378,11 @@ if flat.Magnitude < 0.05 then flat = Vector3.new(0, 0, -1) end
 local p = r.Position
 r.AssemblyAngularVelocity = Vector3.zero
 r.CFrame = CFrame.lookAt(p, p + flat)
+if h and h.Health > 0 then -- v38.02: keep some momentum so flight ends in a glide instead of a dead stop
+local lv = flyVel * 0.45
+if lv.Magnitude > 60 then lv = lv.Unit * 60 end
+r.AssemblyLinearVelocity = lv
+end
 if h then h:ChangeState(Enum.HumanoidStateType.Freefall) end
 end
 flyActive = false
@@ -3313,7 +3525,18 @@ if flyActive and root.Parent then
 flyRing(root.Position - Vector3.new(0, 3, 0), Vector3.yAxis, 28, WHITE, 0.6)
 end
 end)
-sfx("pop", 0.7)
+FLYCFG.gust(0.5, 0.9, 0.9)
+if not FLYCFG.lite then -- v38.02: one looping wind bed, volume/pitch follow speed, faded out + destroyed in stopFly
+local ws = Instance.new("Sound")
+ws.Name = "HH_FlyWind"
+ws.SoundId = "rbxasset://sounds/action_falling.ogg"
+ws.Looped = true
+ws.Volume = 0
+ws.PlaybackSpeed = 0.8
+ws.Parent = SoundService
+ws:Play()
+FLYCFG.wind = ws
+end
 local lean, bank, pitchS = 0, 0, 0
 local faceFlat = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
 if faceFlat.Magnitude < 0.05 then faceFlat = Vector3.new(0, 0, -1) end
@@ -3324,7 +3547,10 @@ local prevSpd, accS, brS = 0, 0, 0
 local pitchV, bankV, dustAcc = 0, 0, 0
 local inputS = Vector3.zero -- smoothed stick / key input (no snapping)
 flyConn = RunService.RenderStepped:Connect(function(dt)
-if not root.Parent then return end
+if not root.Parent or not char.Parent or h.Health <= 0 then -- v38.02: death / respawn used to leave this loop, the pad and the effects running
+if flyActive then task.defer(stopFly) end
+return
+end
 if freecamOn then
 bv.Velocity = Vector3.zero
 flyVel = Vector3.zero
@@ -3389,9 +3615,7 @@ for _ = 1, 2 do
 local sp0 = flyVel.Magnitude
 if sp0 > 2 and not noclipOn then
 local d0 = flyVel.Unit
-local ok, res = pcall(function()
-return workspace:Spherecast(root.Position, 1.7, d0 * (sp0 * dt + 1.2), rp)
-end)
+local ok, res = pcall(workspace.Spherecast, workspace, root.Position, 1.7, d0 * (sp0 * dt + 1.2), rp)
 if ok and res and res.Normal.Magnitude > 0.5 then
 local n = res.Normal
 local into = flyVel:Dot(n)
@@ -3418,7 +3642,7 @@ if char:FindFirstChildOfClass("Tool") then -- v37.79: a held tool (sword lunge e
 if bv.Parent ~= root then bv.Parent = root end
 if bg and bg.Parent ~= root then bg.Parent = root end
 if h and not h.PlatformStand then h.PlatformStand = true end
-for _, pn in ipairs({ root, char:FindFirstChild("Torso"), char:FindFirstChild("UpperTorso") }) do
+for _, pn in ipairs({ root, char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") }) do -- v38.02: a nil entry made ipairs skip the R15 torso
 for _, d in ipairs(pn:GetChildren()) do
 if d ~= bv and d:IsA("BodyVelocity") and d.MaxForce.Magnitude < 1e6 then d:Destroy() end -- the lunge's weak upward force
 end
@@ -3428,7 +3652,7 @@ end
 if boosting and not boostPrev and spd > 1 then
 local d = flyVel.Unit
 if not FLYCFG.lite then flyRing(root.Position - d * 2, d, 22, WHITE, 0.45) end
-sfx("pop", 1.5)
+if t - (FLYCFG.bsT or -9) > 0.5 then FLYCFG.bsT = t FLYCFG.gust(0.55, 1.2, 0.7) end
 end
 boostPrev = boosting
 local flat = Vector3.new(flyVel.X, 0, flyVel.Z)
@@ -3510,6 +3734,14 @@ end
 if bodyTrail and not FLYCFG.lite then
 bodyTrail.WidthScale = NumberSequence.new(0.4 + frac * 0.9, 0)
 end
+do
+local ws = FLYCFG.wind
+if ws then
+local tv = (SETTINGS.sfx and not FLYCFG.lite) and SETTINGS.vol * 0.3 * math.clamp(frac * 1.6 + bfrac * 0.6, 0, 1.4) or 0
+ws.Volume += (tv - ws.Volume) * (1 - math.exp(-5 * dt))
+ws.PlaybackSpeed = 0.8 + frac * 0.5 + bfrac * 0.4
+end
+end
 light.Brightness = FLYCFG.aura and (1 + frac * 4 + bfrac * 3) or 0
 aura.Enabled = FLYCFG.aura
 if FLYCFG.rainbow and not FLYCFG.lite then
@@ -3534,7 +3766,7 @@ end
 if spd > S.fly * 1.8 and not sonic then
 sonic = true
 if not FLYCFG.lite and spd > 1 then flyRing(pos, flyVel.Unit, 30, WHITE, 0.5) end
-sfx("pop", 0.6)
+FLYCFG.gust(0.65, 0.65, 1.0)
 elseif spd < S.fly * 1.4 then
 sonic = false
 end
@@ -3912,10 +4144,22 @@ for _, c in ipairs(main:GetChildren()) do
 if c.Name == "HH_Spark" then c.Visible = v end
 end
 end)
+addHeader(extraP, "UI TUNING") -- v38.02
+MOB.sAnim = addStepper(extraP, "Animation Speed (0 = instant)", 0, 2, 0.25, tonumber(store.get("animSpd", 1)) or 1, function(v)
+MOB.animK = (v <= 0) and 0 or 1 / v
+MOB.saveSoon("animSpd", v)
+end)
+MOB.sFx = addStepper(extraP, "UI Effect Intensity", 0, 2, 0.25, MOB.fxK, function(v)
+MOB.fxK = v
+MOB.saveSoon("fxK", v)
+end)
 addAction(extraP, "Reset Theme Studio to Default", function()
 setTheme("Orange")
 MOB.setTone("Carbon")
 sSpd(1) sTh(4) sGl(35)
+if MOB.sAnim then MOB.sAnim(1) end
+if MOB.sFx then MOB.sFx(1) end
+if MOB.sTr then MOB.sTr(0) end
 MOB.setFont("Arcade", true)
 fxSet(true) scanSet(false) brSet(true) spSet(true)
 sfx("confirm")
@@ -3957,8 +4201,28 @@ b.MouseEnter:Connect(function() sfx("hover") end)
 b.Activated:Connect(function() sfx("swatch") MOB.setTone(t[1]) end)
 end
 end
+MOB.toneBox = makeBox(extraP, "Window colour hex, e.g. 1A1F2E (kept dark)")
+addAction(extraP, "Apply Custom Window Tone", function()
+local c = MOB.hexToC3(MOB.toneBox.Text)
+if not c then
+sfx("error")
+if MOB.toast then MOB.toast("Type a 3 or 6 digit hex code", Color3.fromRGB(255, 120, 120)) end
+return
+end
+MOB.customTone[2] = MOB.toneCap(c)
+local hx = string.gsub(MOB.toneBox.Text, "[^%x]", "")
+store.set("toneHex", hx)
+MOB.setTone("Custom Tone")
+MOB.applyLook()
+sfx("theme")
+end)
 addHeader(extraP, "THEME PRESETS")
 for _, pr in ipairs({
+{ "Dark: Obsidian", "Silver", "Abyss" }, { "Dark: Ember", "Ember", "Carbon" }, { "Dark: Graphite", "Steel", "Graphite" },
+{ "Neon: Tubes", "Neon Lights", "Neon Black" }, { "Neon: Green", "Neon Green", "Neon Black" }, { "Neon: Pink", "Neon Pink", "Neon Black" },
+{ "Futuristic: Tron", "Tron", "Cyber Blue" }, { "Futuristic: Holo", "Holo", "Hologram" }, { "Futuristic: Chrome", "Chrome", "Cyber Blue" },
+{ "Clean: Frost", "Clean Blue", "Frost" }, { "Clean: Mint", "Clean Mint", "Cloud" }, { "Clean: Slate", "Clean Slate", "Frost" },
+{ "Colorful: Pastel Rainbow", "Rainbow Pastel", "Plum" }, { "Colorful: Rainbow", "Rainbow", "Graphite" }, { "Colorful: Candy", "Candy", "Violet Night" },
 { "Cyberpunk", "Cyberpunk", "Midnight" }, { "Blood Moon", "Crimson", "Wine" }, { "Ocean Deep", "Neon Blue", "Navy" },
 { "Toxic Waste", "Toxic", "Forest" }, { "Sakura Night", "Sakura", "Violet Night" }, { "Matrix", "Matrix", "Abyss" },
 { "Vaporwave", "Vaporwave", "Violet Night" }, { "Gold Rush", "Gold", "Mocha" }, { "Arctic", "Arctic", "Slate" },
@@ -9234,6 +9498,180 @@ local remConn = Players.PlayerRemoving:Connect(function() task.delay(0.2, rebuil
 table.insert(shutdownHooks, function() addConn:Disconnect() remConn:Disconnect() end)
 rebuildTrollList()
 end
+do -- Dev Console page (read-only diagnostics)
+local P, D = MOB.devP, MOB.dev
+addHeader(P, "DEV CONSOLE")
+addLabel(P, "Read-only diagnostics. Nothing here runs code or changes any mod.")
+local info = addLabel(P, "")
+addAction(P, "Refresh Status", function() D.refresh() end)
+addAction(P, "Clear Log", function()
+D.list, D.errors = {}, 0
+D.refresh()
+end)
+addHeader(P, "UI ERRORS")
+local empty = addLabel(P, "No errors logged.")
+local rows = {}
+function D.refresh()
+if not P.Visible then return end
+local on = 0
+for _, t in ipairs(activeToggles) do if t.on then on += 1 end end
+local sc = main:FindFirstChildOfClass("UIScale")
+local v = gui.AbsoluteSize
+info.Text = table.concat({
+"Menu version: " .. tostring(HH_UPDATE.version),
+"Theme: " .. tostring(themeName) .. "  |  Tone: " .. tostring(MOB.tone),
+"Switches ON: " .. on .. " of " .. #activeToggles,
+"Fly active: " .. tostring(MOB.isFlying and MOB.isFlying() or false),
+"Menu scale: " .. string.format("%.2f", sc and sc.Scale or 1) .. "  |  Screen: " .. math.floor(v.X) .. "x" .. math.floor(v.Y),
+"Settings saved to disk: " .. tostring(store.persistent == true),
+"UI sounds: " .. (SETTINGS.sfx and "ON" or "OFF") .. "  |  Popups: " .. (SETTINGS.toasts and "ON" or "OFF"),
+"Notifications kept: " .. #MOB.NC.list,
+"Logged UI errors: " .. D.errors,
+}, "\n")
+for _, r in ipairs(rows) do r:Destroy() end
+rows = {}
+empty.Visible = #D.list == 0
+for _, e in ipairs(D.list) do
+local f = Instance.new("TextLabel")
+f.Name = "DevRow"
+f.Size = UDim2.new(1, -12, 0, 0)
+f.AutomaticSize = Enum.AutomaticSize.Y
+f.BackgroundColor3 = BG
+f.BackgroundTransparency = 0.1
+f.BorderSizePixel = 0
+f.Font = FONT
+f.TextSize = 13
+f.TextWrapped = true
+f.TextXAlignment = Enum.TextXAlignment.Left
+f.TextColor3 = Color3.fromRGB(255, 150, 150)
+f.Text = e[1] .. "  " .. e[2]
+local pd = Instance.new("UIPadding")
+pd.PaddingLeft, pd.PaddingRight, pd.PaddingTop, pd.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8), UDim.new(0, 4), UDim.new(0, 4)
+pd.Parent = f
+block(f, 2, Color3.fromRGB(255, 120, 120))
+f:SetAttribute("H", true)
+f.Parent = P
+table.insert(rows, f)
+end
+end
+end
+do -- Notifications Center page
+local P, N = MOB.ncP, MOB.NC
+addHeader(P, "NOTIFICATIONS")
+addLabel(P, "Menu notices (saved settings, profile actions, errors) are kept here. Gameplay alerts are not recorded.")
+local alBtn
+alBtn = addAction(P, "Notification Alerts: " .. (N.alert and "ON" or "OFF"), function()
+N.alert = not N.alert
+store.set("ncAlert", N.alert)
+alBtn.Text = "Notification Alerts: " .. (N.alert and "ON" or "OFF")
+if not N.alert then
+for _, e in ipairs(N.list) do e.seen = true end
+N.unread = 0
+end
+N.refresh()
+end)
+local sndBtn
+sndBtn = addAction(P, "Notification Sound: " .. (N.sound and "ON" or "OFF"), function()
+N.sound = not N.sound
+store.set("ncSound", N.sound)
+sndBtn.Text = "Notification Sound: " .. (N.sound and "ON" or "OFF")
+end)
+MOB.sNcDur = addStepper(P, "Display Duration (sec)", 0.5, 10, 0.5, N.dur, function(v) N.dur = v MOB.saveSoon("ncDur", v) end)
+addAction(P, "Clear All Notifications", function()
+N.list, N.unread = {}, 0
+N.refresh()
+end)
+addHeader(P, "HISTORY")
+local empty = addLabel(P, "Nothing yet.")
+local tint, badge
+do -- v39.99: the whole Notifications tab gets a red tint and the count sits where the selected arrow would be
+local tb = tabButtons["Notifications"]
+if tb then
+local host = tb:FindFirstChild("Deco") or tb
+tint = Instance.new("Frame")
+tint.Name = "NCTint"
+tint.Size = UDim2.fromScale(1, 1)
+tint.BackgroundColor3 = Color3.fromRGB(230, 50, 50)
+tint.BackgroundTransparency = 0.55
+tint.BorderSizePixel = 0
+tint.Active = false
+tint.Visible = false
+tint.ZIndex = tb.ZIndex + 1
+tint.Parent = host
+badge = Instance.new("TextLabel")
+badge.Name = "NCBadge"
+badge.AnchorPoint = Vector2.new(1, 0.5)
+badge.Position = UDim2.new(1, -2, 0.5, 0)
+badge.Size = UDim2.fromOffset(18, 16)
+badge.BackgroundTransparency = 1
+badge.Font = FONT
+badge.TextScaled = true
+badge.Text = ""
+badge.TextColor3 = WHITE
+badge.Active = false
+badge.Visible = false
+badge.ZIndex = tb.ZIndex + 5
+local bsz = Instance.new("UITextSizeConstraint")
+bsz.MaxTextSize, bsz.MinTextSize = 13, 8
+bsz.Parent = badge
+badge.Parent = host
+end
+end
+local pulse
+function N.refresh()
+if badge then
+local n = N.alert and N.unread or 0
+local txt = n > 99 and "99+" or (n > 0 and tostring(n) or "")
+if pulse then pulse:Cancel() pulse = nil end
+tint.BackgroundTransparency = 0.55
+if n > 0 and badge.Text ~= txt and MOB.fxOn and (MOB.fxK or 1) > 0 then
+tint.BackgroundTransparency = 0.25
+pulse = MOB.TS:Create(tint, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.55 })
+pulse:Play()
+end
+tint.Visible, badge.Visible = n > 0, n > 0
+badge.Text = txt
+end
+if not P.Visible then return end
+for _, r in ipairs(N.rows) do r:Destroy() end
+N.rows = {}
+empty.Visible = #N.list == 0
+for _, e in ipairs(N.list) do
+local f = Instance.new("TextLabel")
+f.Name = "NCRow"
+f.Size = UDim2.new(1, -12, 0, 0)
+f.AutomaticSize = Enum.AutomaticSize.Y
+f.BackgroundColor3 = BG
+f.BackgroundTransparency = 0.1
+f.BorderSizePixel = 0
+f.Font = FONT
+f.TextSize = 14
+f.TextWrapped = true
+f.TextXAlignment = Enum.TextXAlignment.Left
+f.TextColor3 = WHITE
+f.Text = e.time .. "  " .. e.text .. (e.n > 1 and ("  (x" .. e.n .. ")") or "")
+local pd = Instance.new("UIPadding")
+pd.PaddingLeft, pd.PaddingRight, pd.PaddingTop, pd.PaddingBottom = UDim.new(0, 14), UDim.new(0, 8), UDim.new(0, 5), UDim.new(0, 5)
+pd.Parent = f
+block(f, 2, e.color)
+local bar = Instance.new("Frame")
+bar.Position = UDim2.fromOffset(-14, -5)
+bar.Size = UDim2.new(0, 4, 1, 10)
+bar.BackgroundColor3 = e.color
+bar.BorderSizePixel = 0
+bar.Active = false
+bar.Parent = f
+f:SetAttribute("H", true)
+f.Parent = P
+table.insert(N.rows, f)
+end
+end
+function N.open()
+for _, e in ipairs(N.list) do e.seen = true end
+N.unread = 0
+N.refresh()
+end
+end
 do
 addHeader(settingsP, "SOUND")
 local sfxBtn
@@ -9254,9 +9692,11 @@ SETTINGS.vol = v
 store.set("sfxVol", v)
 end)
 addHeader(settingsP, "MENU")
-addStepper(settingsP, "Menu Transparency", 0, 0.8, 0.1, 0, function(v)
+MOB.sTr = addStepper(settingsP, "Menu Transparency", 0, 0.8, 0.1, store.get("menuTrans", 0), function(v)
 main.BackgroundTransparency = v
+MOB.saveSoon("menuTrans", v) -- v38.02: now saved
 end)
+main.BackgroundTransparency = store.get("menuTrans", 0)
 addStepper(settingsP, "Menu Size", 0.6, 1.5, 0.1, store.get("menuSize", 1), function(v)
 MOB.userScale = v
 store.set("menuSize", v)
@@ -9358,6 +9798,8 @@ gui.Name = "HehUpdate" -- renamed so cleanGuis leaves it alone
 MOB.cleanGuis()
 else
 MOB.cleanGuis()
+for _, c in ipairs(MOB.uiConns) do pcall(function() c:Disconnect() end) end
+MOB.uiConns = {}
 gui:Destroy()
 end
 end
@@ -11733,7 +12175,7 @@ tkConn = RunService.Heartbeat:Connect(function(dt)
 local okS, errS = pcall(tkStep, dt)
 if not okS and not TK.warned then
 TK.warned = true
-warn("[HehHehMenu] Telekinesis frame error: " .. tostring(errS))
+MOB.dev.warn("[HehHehMenu] Telekinesis frame error: " .. tostring(errS))
 end
 end)
 end, tkStop)
@@ -18320,7 +18762,7 @@ if MOB.toast then MOB.toast("Saved Blox Fruits settings cleared", ACCENT) end
 end)
 end)
 if not okBF then
-warn("[HehHehMenu] Blox Fruits tools failed to load: " .. tostring(errBF))
+MOB.dev.warn("[HehHehMenu] Blox Fruits tools failed to load: " .. tostring(errBF))
 pcall(function() addLabel(gamesP, "Blox Fruits tools hit an error while loading: " .. tostring(errBF)) end)
 end
 end)()
@@ -20204,7 +20646,7 @@ GS.key = nil -- end of the Bee Swarm section
 end)
 MOB.GS.key = nil -- safety: never leave saving pointed at Bee Swarm if that section errored
 if not okB then
-warn("[HehHehMenu] Bee Swarm tools failed to load: " .. tostring(errB))
+MOB.dev.warn("[HehHehMenu] Bee Swarm tools failed to load: " .. tostring(errB))
 pcall(function() addLabel(gamesP, "Bee Swarm tools hit an error while loading: " .. tostring(errB)) end)
 end
 end)()
@@ -20515,7 +20957,7 @@ GS.key = nil -- end of the Grow a Garden section
 end)
 MOB.GS.key = nil
 if not okG then
-warn("[HehHehMenu] Grow a Garden tools failed to load: " .. tostring(errG))
+MOB.dev.warn("[HehHehMenu] Grow a Garden tools failed to load: " .. tostring(errG))
 pcall(function() addLabel(gamesP, "Grow a Garden tools hit an error while loading: " .. tostring(errG)) end)
 end
 end)()
@@ -21519,7 +21961,7 @@ addLabel(page, "EXTRA: Dash = Q. Zoom = hold C. Blink Dash = Q (3 charges). Free
 addLabel(page, "OP MODS: Ground Slam = G. Telekinesis = click a part to grab it, then R drop, F freeze, G formation, V throw mode, T throw, Y orbit, U force blast, H grab cone, N boomerang on every throw, J recall, scroll = push / pull, Q / E build anchor / unanchor (Build mode).")
 addLabel(page, "BLOX FRUITS: F6 = Auto Grind, F7 = Auto Quest + Farm, F8 = Ultra Fast Grind.")
 end)
-if not ok then warn("[HehHehMenu] Command Center build failed: " .. tostring(err)) end
+if not ok then MOB.dev.warn("[HehHehMenu] Command Center build failed: " .. tostring(err)) end
 CC.building = false
 task.defer(function() if page.Parent then page.CanvasPosition = keep end end)
 end
@@ -21642,7 +22084,7 @@ btn.Text = "Restarting..."
 task.spawn(function()
 local ok, body = pcall(function() return game:HttpGet(url()) end)
 if not ok or type(body) ~= "string" or body == "" then
-warn("[HehHehMenu] Update download failed: " .. tostring(body))
+MOB.dev.warn("[HehHehMenu] Update download failed: " .. tostring(body))
 btn.Text = "Download failed - tap to retry"
 busy = false
 return
@@ -21803,96 +22245,13 @@ if l.Parent then l.Text = txt end
 end)
 end
 end
-;(function() -- v37.74 UPDATE LOG tab (newest first, add new entries at the top of this list)
+;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-local LOG = {
-{ "38.01", {
-"Profile Manager now saves everything: besides every switch and slider it saves the choice buttons (modes, presets, target / sort / method options, ON / OFF buttons) and the whole Settings tab (sound volume, menu size, transparency ...). Auto save, Save Now and loading a profile all include them. Share codes still carry switches and sliders only.",
-} },
-{ "37.99", {
-"Fixed notifications (toasts) showing only the empty squares and no text. The text cut-off added in 37.96 collapsed the notice, so it was removed.",
-} },
-{ "37.98", {
-"New Server Finder tab: scans the game's public servers and sorts them by Best ping, Lowest players, Most players, Best FPS or Random (choose pages to scan and free slots needed). Find Servers lists the top 10 to tap and join, Join Best Server Now joins the top one.",
-"Join Anyone: type a username and it joins that player's server (works for players Roblox lets you join). Also Join Job ID, Copy My Job ID and Rejoin This Server.",
-} },
-{ "37.97", {
-"New VERY OP tab with 3 strong mods that work on the server, not just on your screen: Omni Collect (touches every pickup / touch pad and presses every prompt in range), Teleport Strike (blinks behind the nearest target, swings your tool and fires its touch, skips your Damage Aura skip list) and Unstoppable Body (no stun, ragdoll, knockback, fling or forced spin).",
-} },
-{ "37.96", {
-"UI fixes: text boxes now have padding, left-aligned text and a clipped, truncated placeholder (no more text touching or overlapping the border).",
-"Long notices (toasts) are capped in width and truncated instead of running off the screen.",
-"Sliders: more room between the name and the - button so long names and big numbers never overlap it. Pages only scroll up and down (no sideways wobble).",
-"Extra Games: shorter button texts so they no longer shrink or overlap. Menu Size and Menu Transparency keep their limits even with Unlimited on, so the menu itself can never break.",
-} },
-{ "37.93", {
-"Keys are now saved: after you enter HHRC or HHRC_CAUTION once, they stay unlocked (and keep their on / off state) every time you run the menu.",
-"Damage Aura: new Skip my Roblox friends toggle and a skip list box (names, comma separated). Anyone on it is never hit.",
-"Settings tab: new UNLIMITED section. Enter the key and every slider in the whole menu (every mod, every tab) has no limit. Turning it off puts everything back inside the normal limits.",
-"Extra Games tab: new OVERWRITE LIMITS. Type the code in the box and press Enter, then Aura Range, Direct Damage, Swing Delay and Click Delay have no limit (holding + or - speeds up). The button turns it on / off, and turning it off puts everything back inside the normal limits.",
-} },
-{ "37.82", {
-"Extra Games tab: new AUTO CLICKER (Mouse click at cursor or Equipped tool, Click Delay down to 0.01s, pauses while your cursor is over the menu).",
-"Extra Games tab: new DAMAGE AURA (classic Roblox sword: touch + lunge + remotes). Aura Range now goes up to 2000 studs and changes in steps of 50.",
-"Damage Aura + Fly now work together: while flying the aura uses single slashes (new Lunge While Flying toggle brings the lunge back), and Fly holds its movement against the sword lunge's push.",
-"Fly no longer overwrites your right arm while you hold a tool, so the sword pose and swing animation still play. Damage Aura also no longer rescans the whole workspace (that caused stutter while flying).",
-} },
-{ "37.78", {
-"Fixed buttons looking cut off: the gloss, hover underline and click flash now cover the full width of every button, including the ones with a favorite diamond (they stopped short of the right edge).",
-} },
-{ "37.77", {
-"Shaders: 10 new glossy / high-end presets (GlossyChrome, WetNeon, CrystalClear, CandyGloss, LuxeGold, FrozenGlass, SunsetGlass, MidnightGloss, UltraVivid, Dreamscape).",
-"New Glossy World toggle: every part reflects light (adjustable Gloss Amount, never makes a part duller). Bloom Pulse and Rainbow Tint toggles.",
-"14 new shader sliders: Colour Brightness, Tint R/G/B, Bloom Size/Threshold, Sun Ray Spread, Gloss (specular), Ambient, World Brightness, Shadow Softness, Time of Day, Vignette.",
-"Music tab: 'HH loading screen music' is now always the first song in the playlist (it can't be deleted) and the Audio ID box starts filled with it. New Previous / Next Song buttons and Autoplay Next Song.",
-"Glossy UI: a shine sheen on every menu button (Extra tab: toggle + Gloss Strength).",
-"Loading screen now follows ALL themes live: static colours, Rainbow and every animated theme (Fire, Aurora, Galaxy, Synthwave ...) change its colours while it is on screen.",
-"Extra tab: Loading Screen Music on/off and Loading Music Volume.",
-} },
-{ "37.76", {
-"Boomerang Return Modes (5) for BOTH Part Orbit and Telekinesis: Curve Swing, Straight Snap, Spiral In, Zigzag Dash, Bounce Slingshot. Tap the new Return Mode button to cycle.",
-"Part Orbit OP extras: Barrage (all parts slam your cursor spot, steerable, then return), Auto Barrage, Orbit Around Mouse, Overdrive (speed pulses x1-x4), Breathing ring, Rainbow trails/glow, Freeze (hover in place), Turbo Magnet.",
-"Part Orbit limits raised: Max Parts up to 400, Grab Range up to 600. Orbit speed changes are now smooth (no more jump when you change Speed).",
-"Telekinesis: new Auto Turret (held parts auto-fire at the nearest NPC; with boomerang + auto grab it loops forever). Max Held Parts up to 300, Throw Power up to 2000, Range up to 500.",
-} },
-{ "37.75", {
-"Shift Lock: press Shift to turn Shift Lock on and the mouse fixer stays off until you press Shift again to turn it off. Works forever, any number of times. Z / the Fix Stuck Mouse button still frees the mouse and re-arms the fixer.",
-"Loading screen now takes 12 seconds and the Go to Heh Heh Menu button appears at 12s.",
-"Part Orbit after dying: parts are released the moment you die, the physics range is raised again on respawn and the orbit rescans straight away (no more waiting about 2 minutes).",
-"25 new themes: 15 colours (Sapphire, Jade, Ruby Red, Copper, Neon Pink ...) and 10 animated palettes (Synthwave, Sunset Drive, Deep Space, Lava Lamp, Neon City ...), plus 12 new presets.",
-"Menu buttons got a sliding hover underline, a click flash, a pixel burst and a new sparkle sound.",
-} },
-{ "37.74", {
-"New Update Log tab (this one), always the very last tab.",
-"Update checker: pick how often it checks (Settings > UPDATE CHECKER, 5 - 600 seconds, saved). Live status line and a Check For Update Now button. It now says 'could not reach GitHub' instead of 'up to date' when the check fails.",
-"Shift Lock fix rewritten. The menu and the loading screen always get a free cursor, even while Shift Lock is really on. A mouse stuck in the centre is released after 0.2s (it used to need a recent toggle). A stuck pinned cursor is fixed too. Z and the Fix Stuck Mouse button still work.",
-} },
-{ "37.64", {
-"Cooler loading screen: music equalizer, beat flashes and square rings, neon floor grid, cursor trail, shimmering title.",
-"The Go to Heh Heh Menu button got a pulsing border, shine sweep, bobbing arrows and sparks. Enter works too.",
-"The loading music now fades out after you click the button.",
-"New Performance tab: FPS, ping, RAM, memory breakdown, physics and network stats, live graphs, a draggable on-screen HUD, FPS Boost, FPS Cap, latency test, report copy.",
-} },
-{ "37.54", {
-"The loading screen now waits for the Go to Heh Heh Menu button (it appears after 7.5s).",
-"The loading music loops until you leave the loading screen.",
-} },
-{ "36.43", {
-"Command Center tab: favorites (stars) and recently used mods.",
-"9 renameable profiles in Profile Manager.",
-"Hotkeys: right-click a mod and press the key you want.",
-"Update checker: a newer version on GitHub locks this one and shows Restart script.",
-} },
-}
-addHeader(page, "UPDATE LOG")
-addLabel(page, "You are on V" .. HH_UPDATE.version .. ". Newest update first.")
-for _, e in ipairs(LOG) do
-addHeader(page, "V" .. e[1] .. (e[1] == HH_UPDATE.version and "  (this version)" or ""))
-local lines = {}
-for i, t in ipairs(e[2]) do lines[i] = "- " .. t end
-addLabel(page, table.concat(lines, "\n"))
-end
+addHeader(page, "Heh Heh Menu — REBORN")
+addLabel(page, "REBORN has reached the end of its development. There won’t be any further updates, but this version will remain as a snapshot of the work and ideas that went into it.")
+addLabel(page, "Thank you to everyone who tried REBORN and supported its development. This isn’t the end of Heh Heh Scripts—just the end of this version.")
+addLabel(page, "BOUNDLESS is a separate project currently in development. If you’re interested, you can check it out when it’s ready. No rush, and thank you for being here.")
 end)()
 ;(function() -- v37.64 PERFORMANCE TAB: RAM, FPS, ping, memory breakdown, physics, network, HUD and a few tools
 local page = MOB.perfP
@@ -22354,6 +22713,7 @@ end)()
 local TweenService = game:GetService("TweenService")
 local rng = Random.new()
 local accent = ACCENT
+local function loaderCalm() return MOB.fxOn == false or (MOB.fxK or 1) <= 0 or (MOB.animK or 1) == 0 end -- v39.99: UI Effects off, intensity 0 or animation speed 0
 main.Visible = false
 hh.Visible = false
 local ls = Instance.new("ScreenGui")
@@ -22868,6 +23228,57 @@ task.wait(1.4)
 end
 end)
 end)(bgf, holder, barBack, fill, accent, ls, TweenService)
+do -- v39.00 loader polish: edge vignette, live percent that follows the bar, glowing bar tip
+local RS = game:GetService("RunService")
+local calm = loaderCalm()
+for _, e in ipairs({ { 0, 0, 1, 0.2, 90 }, { 0, 0.8, 1, 0.2, 270 }, { 0, 0, 0.14, 1, 0 }, { 0.86, 0, 0.14, 1, 180 } }) do
+local v = Instance.new("Frame")
+v.Position = UDim2.fromScale(e[1], e[2])
+v.Size = UDim2.fromScale(e[3], e[4])
+v.BackgroundColor3 = BLACK
+v.BorderSizePixel = 0
+v.Active = false
+v.ZIndex = 1
+local vg = Instance.new("UIGradient")
+vg.Rotation = e[5]
+vg.Transparency = NumberSequence.new(0.35, 1)
+vg.Parent = v
+v.Parent = bgf
+end
+local halo = Instance.new("Frame")
+halo.AnchorPoint = Vector2.new(0.5, 0.5)
+halo.Size = UDim2.fromOffset(16, 34)
+halo.BackgroundTransparency = 0.8
+halo.BorderSizePixel = 0
+halo.Active = false
+halo.ZIndex = 5
+acc(halo)
+halo.Parent = barBack
+local tipF = Instance.new("Frame")
+tipF.AnchorPoint = Vector2.new(0.5, 0.5)
+tipF.Size = UDim2.fromOffset(4, 24)
+tipF.BackgroundColor3 = WHITE
+tipF.BorderSizePixel = 0
+tipF.Active = false
+tipF.ZIndex = 6
+tipF.Parent = barBack
+if not calm then
+TweenService:Create(halo, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.92 }):Play()
+end
+local lastP = -1
+local hbc
+hbc = RS.Heartbeat:Connect(function()
+if not ls.Parent or not barBack.Parent then hbc:Disconnect() return end
+local bw = math.max(1, barBack.AbsoluteSize.X)
+local r = math.clamp(fill.AbsoluteSize.X / bw, 0, 1)
+local p = math.floor(r * 100 + 0.5)
+if p ~= lastP then lastP = p pct.Text = p .. "%" end
+tipF.Position = UDim2.new(r, 0, 0.5, 0)
+halo.Position = tipF.Position
+tipF.Visible = r > 0.01 and r < 0.995
+halo.Visible = tipF.Visible
+end)
+end
 do
 local TS2 = TweenService
 local lconns = {}
@@ -22886,8 +23297,9 @@ scan.BackgroundTransparency = 0.75
 scan.BorderSizePixel = 0
 scan.ZIndex = 0
 scan.Parent = bgf
+scan.Visible = not loaderCalm()
 task.spawn(function()
-while ls.Parent and not unloaded do
+while ls.Parent and not unloaded and not loaderCalm() do
 scan.Position = UDim2.fromScale(0, -0.02)
 local tw = TS2:Create(scan, TweenInfo.new(2.6, Enum.EasingStyle.Linear), { Position = UDim2.fromScale(0, 1.02) })
 tw:Play()
@@ -22912,7 +23324,7 @@ col.ZIndex = 1
 col.Parent = bgf
 local x = k / 15
 task.wait(math.random() * 2)
-while ls.Parent and not unloaded do
+while ls.Parent and not unloaded and not loaderCalm() do
 col.Position = UDim2.new(x, 0, 0, -160)
 local tw = TS2:Create(col, TweenInfo.new(3 + math.random() * 3, Enum.EasingStyle.Linear), { Position = UDim2.new(x, 0, 1, 10) })
 tw:Play()
@@ -23023,7 +23435,7 @@ task.wait(1.6 + math.random() * 1.6)
 end
 end)
 MOB.loadBurst = function()
-if not ls.Parent then return end
+if not ls.Parent or loaderCalm() then return end
 local flash = Instance.new("Frame")
 flash.Size = UDim2.fromScale(1, 1)
 flash.BackgroundColor3 = WHITE
@@ -23070,7 +23482,7 @@ end
 end
 end
 MOB.loadSlam = function() -- v36.1: logo slam: flash, flat shockwaves, screen shake
-if not ls.Parent then return end
+if not ls.Parent or loaderCalm() then return end
 local fl = Instance.new("Frame")
 fl.Size = UDim2.fromScale(1, 1)
 fl.BackgroundColor3 = WHITE
@@ -23113,7 +23525,8 @@ ls.Destroying:Connect(function()
 for _, c in ipairs(vconns) do pcall(function() c:Disconnect() end) end
 end)
 function MOB.loadSparks(x, y, n, spread) -- pixel burst (also used by the menu button)
-for _ = 1, n do
+if loaderCalm() then return end
+for _ = 1, math.max(1, math.floor(n * math.min(MOB.fxK or 1, 1.5) + 0.5)) do
 if not bgf.Parent then return end
 local sz = rng:NextInteger(3, 7)
 local sp = Instance.new("Frame")
@@ -23134,6 +23547,7 @@ Debris:AddItem(sp, 0.9)
 end
 end
 local function sonar(big) -- square rings that grow out from behind the logo
+if loaderCalm() then return end
 local f = Instance.new("Frame")
 f.AnchorPoint = Vector2.new(0.5, 0.5)
 f.Position = UDim2.fromScale(0.5, 0.4)
@@ -23162,6 +23576,7 @@ flash.Active = false
 flash.ZIndex = 28
 flash.Parent = bgf
 local function beat()
+if loaderCalm() then return end
 flash.BackgroundTransparency = 0.9
 TweenService:Create(flash, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
 sonar(true)
@@ -23257,7 +23672,7 @@ v.f.Size = UDim2.fromOffset(2, len)
 v.f.Rotation = -math.deg(math.atan2(dx, dy))
 end
 trailAcc += dt
-if trailAcc > 0.02 then
+if trailAcc > 0.02 and not loaderCalm() then
 trailAcc = 0
 local mp = UIS:GetMouseLocation()
 if (mp - lastM).Magnitude > 4 then
@@ -23337,7 +23752,6 @@ for si, stage in ipairs(stages) do
 if not ls.Parent or unloaded then break end
 if MOB.scramble then MOB.scramble(status, stage[1]) else status.Text = stage[1] end
 if stage[3] then logLine(stage[3]) end
-pct.Text = math.floor(stage[2] * 100) .. "%"
 TweenService:Create(fill, TweenInfo.new((stageWaits[si] or 1) * 0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 Size = UDim2.fromScale(stage[2], 1),
 }):Play()
