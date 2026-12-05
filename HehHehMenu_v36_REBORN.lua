@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "38.00", -- << CHANGE THIS to the new version number (e.g. "37.100")
+version = "38.01", -- << CHANGE THIS to the new version number (e.g. "38.02")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -2019,7 +2019,7 @@ store.set("pmLabels", PM.labels)
 PM.refresh()
 return PM.label(n)
 end
-local SKIP_TABS = { ["Settings"] = true, ["Profile Manager"] = true }
+local SKIP_TABS = { ["Profile Manager"] = true } -- v38.01: the Settings tab is saved in profiles too
 local function tabOf(p)
 for n, pg in pairs(pages) do
 if pg == p then return n end
@@ -2197,6 +2197,9 @@ local raw = vals[hash36(reg.id)]
 if raw ~= nil then known += 1 end
 if reg.kind == "t" then
 d[reg.id] = (raw == "1")
+elseif reg.kind == "c" then -- v38.01: choice buttons are not inside share codes, keep what this profile already has
+local old = PM.prof(PM.active)[reg.id]
+if old ~= nil then d[reg.id] = old end
 else
 local n = raw and tonumber(raw)
 if n == nil then n = reg.default end
@@ -2520,8 +2523,26 @@ for _, t in ipairs(activeToggles) do
 if t.on and t ~= skip and not t.keepAlive then pcall(t.onFn) end -- keepAlive: bots with their own loop that already read player.Character live
 end
 end
+local function pmCurChoice(txt) -- v38.01: the value shown on a "Name: Value (tap)" or "Name: ON / OFF" button
+return string.match(txt, "^.-: (.+) %(tap[^%)]*%)$") or string.match(txt, "^.-: (O[NF]+)$")
+end
 local function addAction(page, text, fn)
 local b = makeButton(page, text)
+local pmC -- v38.01: choice buttons (modes, presets, ON / OFF) are saved in profiles too
+do
+local nm = string.match(text, "^(.-): .+ %(tap[^%)]*%)$") or string.match(text, "^(.-): O[NF]+$")
+if nm and nm ~= "" then
+pmC = MOB.PM.reg(page, "c", nm, function() return pmCurChoice(b.Text) end, function(v)
+local start = pmCurChoice(b.Text)
+if start == v then return end
+for i = 1, 40 do
+if not pcall(fn) then break end
+local c = pmCurChoice(b.Text)
+if c == v or (i > 1 and c == start) then break end
+end
+end, nil)
+end
+end
 local ccIt = MOB.CC.reg(page, "a", text, fn, b) -- v36.43: favorite star
 if ccIt then
 local apad = Instance.new("UIPadding")
@@ -2533,6 +2554,7 @@ end
 b.Activated:Connect(function(...)
 if ccIt then MOB.CC.used(ccIt.id) end
 local ok, err = pcall(fn, ...)
+if pmC then MOB.PM.put(pmC, pmCurChoice(b.Text)) end
 if not ok then
 warn("[HehHehMenu] " .. text .. " failed: " .. tostring(err))
 if MOB.toast then MOB.toast(text .. " hit an error", Color3.fromRGB(255, 120, 120)) end
@@ -21294,7 +21316,7 @@ local codeBox, nameBox
 local renSel = PM.active
 addHeader(pp, "PROFILE MANAGER")
 addLabel(pp, store.persistent
-and "Pick a profile and every switch and stepper in the menu changes to what that profile saved. The active profile loads by itself when you join. You have 9 profiles and every one can be renamed. Profiles are saved on this device."
+and "Pick a profile and every switch, stepper and choice button (modes, presets, sort and target options, ON / OFF buttons) in the menu, including the Settings tab, changes to what that profile saved. The active profile loads by itself when you join. You have 9 profiles and every one can be renamed. Profiles are saved on this device."
 or "Your executor has no writefile, so profiles only last until you leave the game.")
 local autoT = addToggle(pp, "Auto save mod settings", function()
 PM.auto = true
@@ -21311,7 +21333,7 @@ addAction(pp, "SAVE NOW (manual save to active profile)", function()
 local n = PM.saveNow()
 if MOB.toast then MOB.toast("Saved " .. n .. " settings to " .. PM.label(PM.active), Color3.fromRGB(110, 255, 140)) end
 end)
-addLabel(pp, "Manual save works whether auto save is on or off: it writes every switch (ON and OFF) and stepper right now into the active profile.")
+addLabel(pp, "Manual save works whether auto save is on or off: it writes every switch (ON and OFF), stepper and choice button right now into the active profile.")
 addHeader(pp, "PROFILES")
 local pbtn = {}
 local function count(n)
@@ -21355,7 +21377,7 @@ PM.clear(PM.active)
 if MOB.toast then MOB.toast(PM.label(PM.active) .. " cleared", ACCENT) end
 end)
 addHeader(pp, "SHARE CODE")
-addLabel(pp, "Your code is made from your current switches and steppers. Send it to a friend: they paste it into the box below and their active profile becomes a copy of your settings.")
+addLabel(pp, "Your code is made from your current switches and steppers (choice buttons stay in your profile, not in the code). Send it to a friend: they paste it into the box below and their active profile becomes a copy of your settings.")
 codeBox = makeBox(pp, "Your code (press Copy)")
 codeBox.Text = ""
 addAction(pp, "Copy my code", function()
@@ -21785,6 +21807,9 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "38.01", {
+"Profile Manager now saves everything: besides every switch and slider it saves the choice buttons (modes, presets, target / sort / method options, ON / OFF buttons) and the whole Settings tab (sound volume, menu size, transparency ...). Auto save, Save Now and loading a profile all include them. Share codes still carry switches and sliders only.",
+} },
 { "37.99", {
 "Fixed notifications (toasts) showing only the empty squares and no text. The text cut-off added in 37.96 collapsed the notice, so it was removed.",
 } },
