@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.75", -- << CHANGE THIS to the new version number (e.g. "37.76")
+version = "37.76", -- << CHANGE THIS to the new version number (e.g. "37.77")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -6189,7 +6189,7 @@ local h = getHum()
 if h then h.Sit = true end
 end)
 do
-local OR = { dist = 15, speed = 2, range = 80, max = 60, height = 0, mode = 1, tilt = 0, wobble = 0, spin = 0, trails = false, glow = false, dir = 1, follow = false, auto = false, autoAt = 0, boom = false, boomDist = 22, boomSpeed = 0.6, burstT = -99 }
+local OR = { dist = 15, speed = 2, range = 80, max = 60, height = 0, mode = 1, tilt = 0, wobble = 0, spin = 0, trails = false, glow = false, dir = 1, follow = false, auto = false, autoAt = 0, boom = false, boomDist = 22, boomSpeed = 0.6, burstT = -99, boomMode = 1, breathe = false, rainbow = false, overdrive = false, freeze = false, turbo = false, mouseC = false, barT = -99, barAuto = false, barAt = 0, ph = 0 }
 local ORBIT_MODE_COUNT = 28
 local orbiting = {}
 local inOrbit = {}
@@ -6211,6 +6211,7 @@ end
 return false
 end
 local function release(e)
+e.barCC = nil
 inOrbit[e.part] = nil
 if e.trail then for _, o in ipairs(e.trail) do o:Destroy() end e.trail = nil end
 if e.hl then e.hl:Destroy() e.hl = nil end
@@ -6290,7 +6291,7 @@ local function scan()
 local r = getRoot()
 if not r then return end
 params.FilterDescendantsInstances = { activeChar(), player.Character }
-local found = workspace:GetPartBoundsInRadius(r.Position, OR.range, params)
+local found = workspace:GetPartBoundsInRadius(r.Position, OR.range * (OR.turbo and 2 or 1), params)
 for _, p in ipairs(found) do
 if #orbiting >= OR.max then break end
 local root = p.AssemblyRootPart
@@ -6298,6 +6299,17 @@ if root and not root.Anchored and not inOrbit[root] and (ignoreUntil[root] or 0)
 grab(root)
 end
 end
+end
+local mcRP = RaycastParams.new() -- v37.76: cursor ray (Orbit Around Mouse + Barrage)
+mcRP.FilterType = Enum.RaycastFilterType.Exclude
+local function orbitMousePoint()
+local cam = workspace.CurrentCamera
+if not cam then return nil end
+mcRP.FilterDescendantsInstances = { activeChar(), player.Character }
+local m = UIS:GetMouseLocation()
+local ray = cam:ViewportPointToRay(m.X, m.Y)
+local hit = workspace:Raycast(ray.Origin, ray.Direction * 700, mcRP)
+return hit and hit.Position or (ray.Origin + ray.Direction * 80)
 end
 local noRootT = 0
 local hadRoot, boostAcc, boostUntil = true, 0, 0
@@ -6344,7 +6356,7 @@ release(e)
 table.remove(orbiting, i)
 end
 end
-if scanAcc >= 0.5 then
+if scanAcc >= (OR.turbo and 0.15 or 0.5) then
 scanAcc = 0
 scan()
 for q, tm in pairs(ignoreUntil) do if (not q.Parent) or tm < os.clock() - 5 then ignoreUntil[q] = nil end end -- v35.1: stop the ignore list growing forever
@@ -6357,9 +6369,22 @@ OR.autoAt = os.clock() + 7
 OR.mode = OR.mode % ORBIT_MODE_COUNT + 1
 if OR.onMode then OR.onMode() end
 end
-local t = os.clock() * OR.speed * OR.dir
+local ovd = 1
+if OR.overdrive then ovd = 1 + 1.5 * (1 + math.sin(os.clock() * 1.3)) end -- pulses between x1 and x4 speed
+OR.ph = (OR.ph or 0) + dt * OR.speed * OR.dir * ovd
+local t = OR.ph
 local center = r.Position + Vector3.new(0, OR.height, 0)
+if OR.mouseC then -- orbit around your cursor instead of yourself
+local mp = orbitMousePoint()
+if mp then
+OR.mcPos = OR.mcPos and OR.mcPos:Lerp(mp, math.min(1, dt * 8)) or mp
+center = OR.mcPos + Vector3.new(0, OR.height + 3, 0)
+end
+else
+OR.mcPos = nil
+end
 local D = OR.dist
+if OR.breathe then D = D * (1 + 0.35 * math.sin(os.clock() * 2)) end
 local cf = r.CFrame
 local fwd = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
 fwd = fwd.Magnitude > 0.05 and fwd.Unit or Vector3.new(0, 0, -1)
@@ -6517,9 +6542,24 @@ local dm = dv.Magnitude
 dv = dm > 0.1 and dv / dm or Vector3.yAxis
 local cr = dv:Cross(Vector3.yAxis)
 cr = cr.Magnitude > 0.1 and cr.Unit or rgt
-pos = pos + dv * (outv * OR.boomDist) + cr * (math.sin(bph * 2 * math.pi) * OR.boomDist * 0.35)
+local lat, upv = math.sin(bph * 2 * math.pi) * 0.35, 0 -- v37.76: how the parts come back depends on the Return Mode
+local bm = OR.boomMode or 1
+if bm == 2 then -- Straight Snap: drifts out in a line, then snaps back almost instantly, no curve
+outv = bph < 0.75 and math.sqrt(bph / 0.75) or math.max(0, 1 - (bph - 0.75) / 0.06)
+lat = 0
+elseif bm == 3 then -- Spiral In: corkscrews back around the outgoing line
+local ang = bph * math.pi * 8
+lat, upv = math.cos(ang) * 0.5 * outv, math.sin(ang) * 0.5 * outv
+elseif bm == 4 then -- Zigzag Dash: sharp left / right dashes on the way back
+local tri = math.abs((bph * 6) % 2 - 1) * 2 - 1
+lat = tri * 0.6 * outv
+elseif bm == 5 then -- Bounce Slingshot: pulls back first, then bounces out and in twice
+if bph < 0.25 then outv = -0.5 * math.sin(bph / 0.25 * math.pi) else outv = math.abs(math.sin((bph - 0.25) / 0.75 * math.pi * 2)) end
+lat = 0
 end
-if e.boomOn and (e.part.Position - r.Position).Magnitude > 25 then -- not back within 25 studs of you for 2s = stop telekinesing it
+pos = pos + dv * (outv * OR.boomDist) + cr * (lat * OR.boomDist) + Vector3.yAxis * (upv * OR.boomDist)
+end
+if e.boomOn and not OR.mouseC and (e.part.Position - r.Position).Magnitude > 25 then -- not back within 25 studs of you for 2s = stop telekinesing it
 e.farT = (e.farT or 0) + dt
 if e.farT > 2 then e.giveUp = true end
 else
@@ -6535,6 +6575,30 @@ end
 if OR.follow then pos += r.AssemblyLinearVelocity * 0.05 end
 if OR.spin ~= 0 then
 e.part.AssemblyAngularVelocity = Vector3.new(OR.spin, OR.spin * 0.7, 0)
+end
+if OR.barAuto and os.clock() > OR.barAt then OR.barAt = os.clock() + 3 OR.barT = os.clock() end
+do -- v37.76 BARRAGE: every part flies to the spot under your cursor (staggered), hits it, then returns
+local bt = (os.clock() - OR.barT) / 1.6 - f * 0.35
+if bt > 0 and bt < 1 then
+local tp = orbitMousePoint()
+if tp then
+local out = math.sin(bt * math.pi)
+pos = pos + (tp - pos) * out
+end
+if not e.barCC and (e.part.Position - r.Position).Magnitude > 7 then -- solid while flying so it actually hits things
+e.barCC = true
+for q in pairs(e.cc) do if q.Parent then q.CanCollide = true end end
+end
+elseif e.barCC then
+e.barCC = nil
+for q in pairs(e.cc) do if q.Parent then q.CanCollide = false end end
+end
+end
+if OR.freeze then e.fz = e.fz or e.part.Position pos = e.fz else e.fz = nil end -- parts hover where they are
+if OR.rainbow then
+local hh = (os.clock() * 0.35 + f) % 1
+if e.hl then e.hl.FillColor = Color3.fromHSV(hh, 0.8, 1) end
+if e.trail and e.trail[3] then e.trail[3].Color = ColorSequence.new(Color3.fromHSV(hh, 0.8, 1), Color3.fromHSV((hh + 0.3) % 1, 0.8, 1)) end
 end
 e.align.Position = pos
 if e.tgt and (e.part.Position - e.tgt).Magnitude > lagLim then e.lagT = (e.lagT or 0) + dt else e.lagT = 0 end
@@ -6596,14 +6660,32 @@ addLabel(destrP, "28 orbit modes: Flat Circle, Sphere, Tornado, Double Ring, Sat
 addStepper(destrP, "Orbit Distance", 5, 150, 5, OR.dist, function(v) OR.dist = v end)
 addStepper(destrP, "Orbit Speed", 0.5, 20, 0.5, OR.speed, function(v) OR.speed = v end)
 addStepper(destrP, "Orbit Height", -20, 40, 2, OR.height, function(v) OR.height = v end)
-addStepper(destrP, "Grab Range", 20, 300, 20, OR.range, function(v) OR.range = v end)
-addStepper(destrP, "Max Parts", 10, 200, 10, OR.max, function(v) OR.max = v end)
+addStepper(destrP, "Grab Range", 20, 600, 20, OR.range, function(v) OR.range = v end)
+addStepper(destrP, "Max Parts", 10, 400, 10, OR.max, function(v) OR.max = v end)
 addStepper(destrP, "Orbit Tilt (deg)", -90, 90, 15, OR.tilt, function(v) OR.tilt = v end)
 addStepper(destrP, "Orbit Wobble", 0, 10, 1, OR.wobble, function(v) OR.wobble = v end)
 addToggle(destrP, "Orbit Boomerang (parts fly out and back)", function() OR.boom = true end, function() OR.boom = false end)
 addAction(destrP, "Orbit Boomerang Burst (one throw, then back)", function() OR.burstT = os.clock() end)
 addStepper(destrP, "Orbit Boomerang Reach", 5, 60, 5, OR.boomDist, function(v) OR.boomDist = v end)
 addStepper(destrP, "Orbit Boomerang Speed", 0.4, 2, 0.1, OR.boomSpeed, function(v) OR.boomSpeed = v end)
+local ORBOOM_MODES = { "Curve Swing", "Straight Snap", "Spiral In", "Zigzag Dash", "Bounce Slingshot" }
+local boomModeBtn
+boomModeBtn = addAction(destrP, "Boomerang Return Mode 1/5: " .. ORBOOM_MODES[OR.boomMode] .. " (tap = next)", function()
+OR.boomMode = OR.boomMode % #ORBOOM_MODES + 1
+boomModeBtn.Text = "Boomerang Return Mode " .. OR.boomMode .. "/5: " .. ORBOOM_MODES[OR.boomMode] .. " (tap = next)"
+if MOB.toast then MOB.toast("Boomerang return: " .. ORBOOM_MODES[OR.boomMode], ACCENT) end
+end)
+addLabel(destrP, "Return modes: Curve Swing (classic arc), Straight Snap (drifts out, snaps back instantly), Spiral In (corkscrews back), Zigzag Dash (sharp left/right dashes), Bounce Slingshot (pulls back, then bounces out and in twice).")
+addHeader(destrP, "PART ORBIT OP EXTRAS")
+addAction(destrP, "Orbit BARRAGE (all parts slam your cursor spot, then return)", function() OR.barT = os.clock() sfx("boom") end)
+addToggle(destrP, "Orbit Auto Barrage (every 3s)", function() OR.barAuto = true OR.barAt = 0 end, function() OR.barAuto = false end)
+addToggle(destrP, "Orbit Around Mouse (ring follows your cursor)", function() OR.mouseC = true end, function() OR.mouseC = false end)
+addToggle(destrP, "Orbit Overdrive (speed pulses x1 to x4)", function() OR.overdrive = true end, function() OR.overdrive = false end)
+addToggle(destrP, "Orbit Breathing (ring grows and shrinks)", function() OR.breathe = true end, function() OR.breathe = false end)
+addToggle(destrP, "Orbit Rainbow (trails + glow cycle colours)", function() OR.rainbow = true end, function() OR.rainbow = false end)
+addToggle(destrP, "Orbit Freeze (parts hover in place, build walls)", function() OR.freeze = true end, function() OR.freeze = false end)
+addToggle(destrP, "Orbit Turbo Magnet (grabs 3x faster, 2x range)", function() OR.turbo = true end, function() OR.turbo = false end)
+addLabel(destrP, "Tips: Max Parts now goes to 400 and Grab Range to 600. Barrage follows your cursor while the parts are flying, so you can steer it. Around Mouse + Boomerang + Rainbow looks great. Freeze keeps parts where they are; turn it off to resume the orbit.")
 addLabel(destrP, "Boomerang orbit: parts swing out past the ring and curve back. Any boomerang part that stays more than 25 studs from you for 2 seconds is released, so keep Orbit Distance + Reach reasonable and Speed at 0.5 or more.")
 addStepper(destrP, "Part Spin", 0, 20, 2, OR.spin, function(v) OR.spin = v end)
 addToggle(destrP, "Reverse Direction", function() OR.dir = -1 end, function() OR.dir = 1 end)
@@ -10066,8 +10148,9 @@ addHeader(op, "5. TELEKINESIS")
 addLabel(op, "Click/tap loose parts to grab them, as many as you want: click another part to ADD it to your hold. Click the ground, sky or any fixed spot to THROW everything there. PC: scroll = push/pull, F = freeze, R = drop, G = formation, V = throw mode. Mobile: use the TK buttons. Throw modes: Throw, Smash (blast), Rail (pierces walls), Boomerang (flies back and you hold it again), Seeker (homes on your crosshair), Meteor (drops from the sky), Gravity Bomb (sucks in, then explodes), Shotgun (wide spread). Rapid Fire streams parts while you hold click. Force Orbit / Blast / Pull work on everything loose around you. Only unanchored parts that YOU own (your client has physics ownership, usually parts that are near you or that you touched) can be grabbed, pushed or floated.")
 addLabel(op, "BOOMERANG UPGRADE: turn on \"TK Boomerang on every throw\" (or press N) and EVERY throw mode (Throw, Smash, Rail, Seeker, Meteor, Gravity Bomb, Shotgun, Volley, Homing Swarm) flies out, does its effect, then curves back to you and re-joins your hold or orbit with a gold trail. Press J (or the Recall button) to snap every part in flight back to you instantly. Boom Out Time = how long it flies before returning, Boomerang Curve = how wide the return arc swings, Catch Radius = how close counts as caught.")
 addLabel(op, "Extras: parts now glide smoothly after your camera (Follow Speed), spread out for big parts, and fly straight instead of dropping (Gravity Drop toggle). Aim Assist snaps throws onto the NPC nearest your crosshair and leads moving targets, Aim Marker shows where the throw will land, Auto Grab pulls loose parts to you like a magnet. New throw modes: Volley (parts fire one after another) and Homing Swarm (every part chases the nearest NPC). New formations: Blade Fan, Twin Spire, Zigzag Bolt. v35.2 ADDS: BOOMERANG OP (always on: boomerangs sweep loose parts aside, home on NPCs on the way out, return 40% faster and pulse gold when caught; a returning part that is not within Return Distance (25 studs) of you for Return Timeout (2s) is released), Boomerang Storm throw mode, boomerang formations (Boomerang Loop / Storm / Twin / Halo), FOLLOW MOUSE (held parts and T-throws follow your cursor), and BUILD MODE (Q anchors + snaps what you hold, E unanchors the built part under your cursor or all built parts and picks them back up; Build Wall / Build Floor formations; Build Grid snaps). Anchoring is done on your client, so in most games only you will see anchored parts stay put. v35.1 ADDED: throw modes Chain Lightning (arcs between loose parts), Black Hole (pulls then explodes), Shockwave (3 expanding rings), Cluster Bomb (ring of mini blasts); formations Vortex, DNA Strand, Dragon, Orbital Rings, Sword Rain; and the TK MEGA POWER toggle (x2.5 throw speed). PC hotkeys: T = throw all, Y = Force Orbit on/off, U = Force Blast, H = grab everything in front.")
-local TK = { dist = 20, cur = 20, power = 160, spin = 1.5, orbitR = 14, orbitRange = 60, orbitMax = 40, frozen = false, modeIdx = 1, formIdx = 1, lastCenter = Vector3.zero, center = Vector3.zero, follow = 16, assist = false, marker = false, auto = false, autoT = 0, straight = true, volleyGap = 0.05, boomAll = false, boomOut = 0.8, boomCurve = 0.5, catchR = 8, mega = false, chain = 6, mouse = false, build = false, grid = 4, built = {}, boomOP = true, retDist = 25, retTime = 2 }
+local TK = { dist = 20, cur = 20, power = 160, spin = 1.5, orbitR = 14, orbitRange = 60, orbitMax = 40, frozen = false, modeIdx = 1, formIdx = 1, lastCenter = Vector3.zero, center = Vector3.zero, follow = 16, assist = false, marker = false, auto = false, autoT = 0, straight = true, volleyGap = 0.05, boomAll = false, boomOut = 0.8, boomCurve = 0.5, catchR = 8, mega = false, chain = 6, mouse = false, build = false, grid = 4, built = {}, boomOP = true, retDist = 25, retTime = 2, retMode = 1, turret = false }
 local TK_MODES = { "Throw", "Smash", "Rail", "Boomerang", "Seeker", "Meteor", "Gravity Bomb", "Shotgun", "Volley", "Homing Swarm", "Chain Lightning", "Black Hole", "Shockwave", "Cluster Bomb", "Boomerang Storm" }
+local TK_RET = { "Curve Swing", "Straight Snap", "Spiral In", "Zigzag Dash", "Bounce Slingshot" }
 local TK_FORMS = { "Cluster", "Ring", "Shield Wall", "Lance", "Halo", "Helix", "Tornado", "Cube", "Serpent", "Guardian Shell", "Angel Wings", "Crown", "Heart", "Infinity", "Atom", "Galaxy", "Rain Cloud", "Blade Fan", "Twin Spire", "Zigzag Bolt", "Vortex", "DNA Strand", "Dragon", "Orbital Rings", "Sword Rain", "Boomerang Loop", "Boomerang Storm", "Twin Boomerangs", "Boomerang Halo", "Build Wall", "Build Floor" }
 local tkItems, tkFly, tkMode, tkT = {}, {}, "none", 0
 local tkConn, tkBegan, tkEnded, tkWheel, tkHover, tkTag, tkA0, tkOrb
@@ -11096,7 +11179,7 @@ end
 end
 return n
 end
-local hoverT, prepT, rapidT = 0, 0, 0
+local hoverT, prepT, rapidT, turretT = 0, 0, 0, 0
 local function tkStep(dt)
 tkT += dt
 if TK.auto then
@@ -11122,12 +11205,22 @@ local m = UIS:GetMouseLocation()
 tkLaunch(tkAimFromRay(cam:ViewportPointToRay(m.X, m.Y)), table.remove(tkItems))
 end
 end
+if TK.turret and (tkMode == "hold" or tkMode == "orbit") and #tkItems > 0 then -- v37.76 AUTO TURRET: fires held parts at the nearest NPC, caught boomerangs get re-fired
+turretT += dt
+if turretT >= math.max(TK.volleyGap or 0.05, 0.08) then
+turretT = 0
+local rr = getRoot()
+local tg = rr and tkNearestNPC(rr.Position, TK.orbitRange * 2.5)
+if tg then tkLaunch(tg.Position + tg.AssemblyLinearVelocity * 0.15, table.remove(tkItems)) end
+end
+end
 for i = #tkFly, 1, -1 do
 local f = tkFly[i]
 local root = f.root
 local age = os.clock() - f.t0
 if f.boom and not f.ret and (f.recall or age >= f.outT or (f.hitT and os.clock() - f.hitT > 0.35)) then
 f.ret = true
+f.retAt = os.clock()
 f.farT = 0
 f.sgn = math.random(2) == 1 and 1 or -1
 for q in pairs(f.ccs or { [root] = true }) do
@@ -11168,10 +11261,36 @@ sfx("ready", 1.5)
 else
 local dirv = d.Unit
 local side = dirv:Cross(Vector3.yAxis)
+local rm, kMul = TK.retMode or 1, 1 -- v37.76: 5 ways to come back
+local rt0 = os.clock() - (f.retAt or os.clock())
+local spd = math.min(math.max(TK.power * 0.9, d.Magnitude * 6) * (TK.boomOP and 1.4 or 1), 1100)
+local su = side.Magnitude > 0.1 and side.Unit or Vector3.xAxis
+if rm == 1 then -- Curve Swing (classic arc)
 if side.Magnitude > 0.1 then
-dirv = (dirv + side.Unit * (f.sgn or 1) * TK.boomCurve * math.clamp(d.Magnitude / 50, 0, 1)).Unit
+dirv = (dirv + su * (f.sgn or 1) * TK.boomCurve * math.clamp(d.Magnitude / 50, 0, 1)).Unit
 end
-root.AssemblyLinearVelocity = dirv * math.min(math.max(TK.power * 0.9, d.Magnitude * 6) * (TK.boomOP and 1.4 or 1), 1100)
+elseif rm == 2 then -- Straight Snap: dead straight line, much faster
+spd = math.min(spd * 1.7, 1400)
+kMul = 3
+elseif rm == 3 then -- Spiral In: corkscrews around the line back to you
+local ang = rt0 * 11
+local upv = dirv:Cross(su)
+dirv = (dirv + (su * math.cos(ang) + upv * math.sin(ang)) * math.clamp(d.Magnitude / 25, 0, 1) * 1.1).Unit
+elseif rm == 4 then -- Zigzag Dash: sharp left / right dashes
+local z = (math.floor(rt0 * 6) % 2 == 0) and 1 or -1
+dirv = (dirv + su * z * 1.2 * math.clamp(d.Magnitude / 30, 0, 1)).Unit
+spd *= 1.25
+elseif rm == 5 then -- Bounce Slingshot: pulls back for 0.3s, then rockets in
+if rt0 < 0.3 then
+dirv = (-dirv + Vector3.yAxis * 0.5).Unit
+spd *= 0.55
+kMul = 0
+else
+spd = math.min(spd * 2.4, 1500)
+kMul = 2
+end
+end
+root.AssemblyLinearVelocity = dirv * spd
 root.AssemblyAngularVelocity = Vector3.new(0, TK.boomOP and 40 or 22, 0)
 if TK.boomOP then
 f.sw = (f.sw or 0) + dt
@@ -11183,7 +11302,7 @@ f.st = 0
 if f.ld and d.Magnitude > 3 and d.Magnitude > f.ld - 0.5 then f.stk = (f.stk or 0) + 1 else f.stk = 0 end
 f.ld = d.Magnitude
 end
-local k = (f.stk or 0) >= 2 and 14 or 1.2
+local k = ((f.stk or 0) >= 2 and 14 or 1.2) * kMul
 root.CFrame = CFrame.new(root.Position:Lerp(target, math.min(1, dt * k))) * root.CFrame.Rotation
 end
 elseif f.mode == "Seeker" and age < 1.4 then
@@ -11320,13 +11439,22 @@ end
 end)
 end, tkStop)
 addStepper(op, "Hold Distance", 8, 60, 4, TK.dist, function(v) TK.dist = v if tkMode == "hold" then TK.cur = v end end)
-addStepper(op, "Throw Power", 40, 800, 20, TK.power, function(v) TK.power = v end)
+addStepper(op, "Throw Power", 40, 2000, 20, TK.power, function(v) TK.power = v end)
 addStepper(op, "Orbit Radius", 8, 40, 2, TK.orbitR, function(v) TK.orbitR = v end)
-addStepper(op, "Pickup / Blast Range", 20, 200, 10, TK.orbitRange, function(v) TK.orbitRange = v end)
-addStepper(op, "Max Held Parts", 5, 80, 5, TK.orbitMax, function(v) TK.orbitMax = v end)
+addStepper(op, "Pickup / Blast Range", 20, 500, 10, TK.orbitRange, function(v) TK.orbitRange = v end)
+addStepper(op, "Max Held Parts", 5, 300, 5, TK.orbitMax, function(v) TK.orbitMax = v end)
 tkModeBtn = addAction(op, "TK Throw Mode: " .. TK_MODES[TK.modeIdx], tkCycleMode)
 tkFormBtn = addAction(op, "TK Formation: " .. TK_FORMS[TK.formIdx], tkCycleForm)
 tkBoomBtn = addAction(op, tkBoomText(), tkToggleBoom)
+local tkRetBtn
+tkRetBtn = addAction(op, "TK Boomerang Return Mode 1/5: " .. TK_RET[TK.retMode] .. " (tap = next)", function()
+TK.retMode = TK.retMode % #TK_RET + 1
+tkRetBtn.Text = "TK Boomerang Return Mode " .. TK.retMode .. "/5: " .. TK_RET[TK.retMode] .. " (tap = next)"
+if MOB.toast then MOB.toast("TK boomerang return: " .. TK_RET[TK.retMode], Color3.fromRGB(255, 215, 90)) end
+end)
+addLabel(op, "Return modes: Curve Swing (classic arc), Straight Snap (dead straight and fast), Spiral In (corkscrews back), Zigzag Dash (sharp left/right dashes), Bounce Slingshot (pulls back, then rockets in).")
+addToggle(op, "TK AUTO TURRET (held parts auto-fire at the nearest NPC)", function() TK.turret = true end, function() TK.turret = false end)
+addLabel(op, "Auto Turret + Boomerang on every throw (N) + Auto Grab = an endless loop: parts fire at the nearest NPC, come back, get caught and fire again. Max Held Parts now goes to 300, Throw Power to 2000, Range to 500.")
 addAction(op, "TK: Recall all flying parts (J)", tkRecall)
 addStepper(op, "TK Boom Out Time (s)", 0.2, 3, 0.2, TK.boomOut, function(v) TK.boomOut = v end)
 addStepper(op, "TK Boomerang Curve", 0, 1.5, 0.25, TK.boomCurve, function(v) TK.boomCurve = v end)
@@ -20700,6 +20828,12 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.76", {
+"Boomerang Return Modes (5) for BOTH Part Orbit and Telekinesis: Curve Swing, Straight Snap, Spiral In, Zigzag Dash, Bounce Slingshot. Tap the new Return Mode button to cycle.",
+"Part Orbit OP extras: Barrage (all parts slam your cursor spot, steerable, then return), Auto Barrage, Orbit Around Mouse, Overdrive (speed pulses x1-x4), Breathing ring, Rainbow trails/glow, Freeze (hover in place), Turbo Magnet.",
+"Part Orbit limits raised: Max Parts up to 400, Grab Range up to 600. Orbit speed changes are now smooth (no more jump when you change Speed).",
+"Telekinesis: new Auto Turret (held parts auto-fire at the nearest NPC; with boomerang + auto grab it loops forever). Max Held Parts up to 300, Throw Power up to 2000, Range up to 500.",
+} },
 { "37.75", {
 "Shift Lock: press Shift to turn Shift Lock on and the mouse fixer stays off until you press Shift again to turn it off. Works forever, any number of times. Z / the Fix Stuck Mouse button still frees the mouse and re-arms the fixer.",
 "Loading screen now takes 12 seconds and the Go to Heh Heh Menu button appears at 12s.",
