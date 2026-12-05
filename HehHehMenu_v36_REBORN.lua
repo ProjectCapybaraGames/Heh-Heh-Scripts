@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.8", -- << CHANGE THIS to the new version number (e.g. "37.79")
+version = "37.78", -- << CHANGE THIS to the new version number (e.g. "37.79")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -20608,6 +20608,68 @@ end)
 end, function()
 DA.token += 1
 end)
+end)
+end)()
+task.wait()
+;(function() -- v37.79: AUTO CLICKER, lives in the Extra Games tab (can click every 0.01s)
+pcall(function()
+local AC = { delay = 0.05, method = 1, conn = nil, acc = 0 }
+local METHOD_NAMES = { "Mouse click (at cursor)", "Equipped tool (Activate)" }
+local GuiService = game:GetService("GuiService")
+local mouseClick = getfenv().mouse1click
+local vim = nil
+pcall(function() vim = game:GetService("VirtualInputManager") end)
+local function overMenu() -- never click the menu itself
+if not (main and main.Parent and main.Visible) then return false end
+local loc = UIS:GetMouseLocation()
+if not gui.IgnoreGuiInset then loc = loc - GuiService:GetGuiInset() end
+local p, s = main.AbsolutePosition, main.AbsoluteSize
+return loc.X >= p.X and loc.X <= p.X + s.X and loc.Y >= p.Y and loc.Y <= p.Y + s.Y
+end
+local function clickOnce()
+if AC.method == 2 then
+local char = player.Character
+local tool = char and char:FindFirstChildOfClass("Tool")
+if tool then tool:Activate() end
+return
+end
+if overMenu() then return end
+if mouseClick then mouseClick() return end
+local loc = UIS:GetMouseLocation()
+if vim then
+vim:SendMouseButtonEvent(loc.X, loc.Y, 0, true, game, 0)
+vim:SendMouseButtonEvent(loc.X, loc.Y, 0, false, game, 0)
+return
+end
+VirtualUser:ClickButton1(Vector2.new(loc.X, loc.Y))
+end
+local function stop()
+if AC.conn then AC.conn:Disconnect() AC.conn = nil end
+end
+table.insert(shutdownHooks, stop)
+addGameBanner(MOB.extraGP, "AUTO CLICKER")
+addLabel(MOB.extraGP, "Clicks automatically while switched on. Click Delay goes down to 0.01s. It runs off Heartbeat with a time accumulator, so at 0.01s it sends extra clicks on frames that are longer than 0.01s (up to 8 per frame). Mouse click mode clicks wherever your cursor is (it pauses while the cursor is over this menu). Equipped tool mode just activates the tool you are holding. The game itself may still ignore clicks that come faster than it allows.")
+local mBtn
+mBtn = addAction(MOB.extraGP, "Click Method: " .. METHOD_NAMES[AC.method] .. " (tap to change)", function()
+AC.method = AC.method % #METHOD_NAMES + 1
+mBtn.Text = "Click Method: " .. METHOD_NAMES[AC.method] .. " (tap to change)"
+end)
+addStepper(MOB.extraGP, "Click Delay (sec)", 0.01, 5, 0.01, AC.delay, function(v) AC.delay = math.max(0.01, v) end)
+addToggle(MOB.extraGP, "Auto Clicker", function()
+stop()
+AC.acc = 0
+AC.conn = RunService.Heartbeat:Connect(function(dt)
+if unloaded then stop() return end
+AC.acc = math.min(AC.acc + dt, 0.25)
+local n = 0
+while AC.acc >= AC.delay and n < 8 do
+AC.acc -= AC.delay
+n += 1
+pcall(clickOnce)
+end
+if AC.acc >= AC.delay then AC.acc = 0 end -- hit the per-frame cap: drop the backlog
+end)
+end, stop)
 end)
 end)()
 respawnConn = player.CharacterAdded:Connect(function()
