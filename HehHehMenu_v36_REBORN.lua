@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.81", -- << CHANGE THIS to the new version number (e.g. "37.79")
+version = "37.82", -- << CHANGE THIS to the new version number (e.g. "37.83")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -20502,7 +20502,7 @@ end)()
 task.wait()
 ;(function() -- v37.79: DAMAGE AURA, lives in the Extra Games tab (classic Roblox sword mechanics)
 pcall(function()
-local DA = { range = 20, dmg = 25, delay = 0.25, targets = 1, method = 1, token = 0, list = {}, scanAt = 0, remotes = {}, remAt = 0, remTool = nil, set = {}, conns = {}, lunge = false }
+local DA = { range = 50, dmg = 25, delay = 0.25, targets = 1, method = 1, token = 0, list = {}, scanAt = 0, remotes = {}, remAt = 0, remTool = nil, set = {}, conns = {}, lunge = false }
 local TARGET_NAMES = { "Players + NPCs", "NPCs only", "Players only" }
 local METHOD_NAMES = { "Classic Sword (touch + lunge + remotes)", "Classic Sword (touch + lunge only)", "Direct damage (client only)" }
 local ftiD = getfenv().firetouchinterest
@@ -20586,7 +20586,7 @@ mthBtn = addAction(MOB.extraGP, "Aura Method: " .. METHOD_NAMES[DA.method] .. " 
 DA.method = DA.method % #METHOD_NAMES + 1
 mthBtn.Text = "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap to change)"
 end)
-addStepper(MOB.extraGP, "Aura Range (studs)", 5, 300, 5, DA.range, function(v) DA.range = v end)
+addStepper(MOB.extraGP, "Aura Range (studs)", 50, 2000, 50, DA.range, function(v) DA.range = v end)
 addStepper(MOB.extraGP, "Direct Damage Per Hit", 1, 100, 1, DA.dmg, function(v) DA.dmg = v end)
 addStepper(MOB.extraGP, "Swing Delay (sec)", 0.1, 1, 0.05, DA.delay, function(v) DA.delay = v end)
 addToggle(MOB.extraGP, "Lunge While Flying", function() DA.lunge = true end, function() DA.lunge = false end)
@@ -21251,6 +21251,12 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.82", {
+"Extra Games tab: new AUTO CLICKER (Mouse click at cursor or Equipped tool, Click Delay down to 0.01s, pauses while your cursor is over the menu).",
+"Extra Games tab: new DAMAGE AURA (classic Roblox sword: touch + lunge + remotes). Aura Range now goes up to 2000 studs and changes in steps of 50.",
+"Damage Aura + Fly now work together: while flying the aura uses single slashes (new Lunge While Flying toggle brings the lunge back), and Fly holds its movement against the sword lunge's push.",
+"Fly no longer overwrites your right arm while you hold a tool, so the sword pose and swing animation still play. Damage Aura also no longer rescans the whole workspace (that caused stutter while flying).",
+} },
 { "37.78", {
 "Fixed buttons looking cut off: the gloss, hover underline and click flash now cover the full width of every button, including the ones with a favorite diamond (they stopped short of the right edge).",
 } },
