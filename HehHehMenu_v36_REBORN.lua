@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "36.43", -- << CHANGE THIS to the new version number (e.g. "36.44")
+version = "37.43", -- << CHANGE THIS to the new version number (e.g. "36.44")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -916,6 +916,7 @@ local currentTab = "Move"
 local function selectTab(name)
 if MOB.clearSearch then MOB.clearSearch() end
 currentTab = name
+if name == "Command Center" and MOB.CC and MOB.CC.build then task.defer(MOB.CC.build) end -- v36.43: always shows fresh favorites / recents
 for n, p in pairs(pages) do
 local was = p.Visible
 p.Visible = (n == name)
@@ -1040,6 +1041,7 @@ pages[name] = p
 MOB.layoutPage(p)
 return p
 end
+MOB.ccP = newTab("Command Center") -- v36.43: favorites, recently used, PC controls
 local moveP = newTab("Move")
 local visualP = newTab("Visual")
 MOB.espP = newTab("ESP")
@@ -2104,6 +2106,153 @@ return true, known, total
 end
 table.insert(shutdownHooks, function() pcall(PM.flush) end)
 end
+-- v36.43 COMMAND CENTER core: every switch / button built at start-up can be starred (favorite). Favorites + recently used live in the Command Center tab.
+MOB.CC = { items = {}, counts = {}, favs = store.get("ccFavs", {}), recent = store.get("ccRecent", {}), stars = {}, rows = {} }
+do
+local CC = MOB.CC
+if type(CC.favs) ~= "table" then CC.favs = {} end
+if type(CC.recent) ~= "table" then CC.recent = {} end
+local SKIP = { ["Settings"] = true, ["Profile Manager"] = true, ["Command Center"] = true }
+local GOLD, DARK, GREY = Color3.fromRGB(255, 200, 40), Color3.fromRGB(25, 25, 25), Color3.fromRGB(120, 120, 120)
+local function tabOf(p)
+for n, pg in pairs(pages) do
+if pg == p then return n end
+end
+return nil
+end
+function CC.visible() return MOB.ccP and MOB.ccP.Visible end
+function CC.isFav(id)
+for _, v in ipairs(CC.favs) do
+if v == id then return true end
+end
+return false
+end
+function CC.saveLater()
+CC.tok = (CC.tok or 0) + 1
+local my = CC.tok
+task.delay(1, function()
+if my == CC.tok then
+store.set("ccFavs", CC.favs)
+store.set("ccRecent", CC.recent)
+end
+end)
+end
+function CC.reg(page, kind, name, obj, btn) -- only widgets built during start-up count (same rule as the Profile Manager)
+if not MOB.PM.open then return nil end
+local tn = tabOf(page)
+if not tn or SKIP[tn] then return nil end
+local base = tn .. ":" .. kind .. ":" .. tostring(name)
+CC.counts[base] = (CC.counts[base] or 0) + 1
+local id = CC.counts[base] == 1 and base or (base .. "#" .. CC.counts[base])
+local it = { id = id, tab = tn, name = tostring(name), kind = kind, obj = obj, btn = btn }
+CC.items[id] = it
+return it
+end
+function CC.paintStars(id)
+local fav = CC.isFav(id)
+local list = CC.stars[id]
+if not list then return end
+for i = #list, 1, -1 do
+local d = list[i]
+if d.Parent then
+d.BackgroundColor3 = fav and GOLD or DARK
+local sk = d:FindFirstChildOfClass("UIStroke")
+if sk then sk.Color = fav and BLACK or GREY end
+else
+table.remove(list, i)
+end
+end
+end
+function CC.setFav(id, on)
+local idx
+for i, v in ipairs(CC.favs) do
+if v == id then idx = i break end
+end
+if on and not idx then table.insert(CC.favs, id) elseif (not on) and idx then table.remove(CC.favs, idx) end
+CC.paintStars(id)
+CC.saveLater()
+if CC.refresh then CC.refresh() end
+end
+function CC.star(deco, id, xoff) -- gold diamond at the right of a button: tap = favorite / unfavorite
+local st = Instance.new("TextButton")
+st.Name = "FavStar"
+st.AnchorPoint = Vector2.new(1, 0.5)
+st.Position = UDim2.new(1, xoff, 0.5, 0)
+st.Size = UDim2.fromOffset(24, 24)
+st.BackgroundTransparency = 1
+st.Text = ""
+st.AutoButtonColor = false
+st.ZIndex = deco.Parent.ZIndex + 4
+st.Parent = deco
+local dm = Instance.new("Frame")
+dm.AnchorPoint = Vector2.new(0.5, 0.5)
+dm.Position = UDim2.fromScale(0.5, 0.5)
+dm.Size = UDim2.fromOffset(11, 11)
+dm.Rotation = 45
+dm.BorderSizePixel = 0
+dm.Active = false
+dm.ZIndex = st.ZIndex + 1
+dm.Parent = st
+local sk = Instance.new("UIStroke")
+sk.Thickness = 2
+sk.LineJoinMode = Enum.LineJoinMode.Miter
+sk.Parent = dm
+CC.stars[id] = CC.stars[id] or {}
+table.insert(CC.stars[id], dm)
+CC.paintStars(id)
+st.Activated:Connect(function()
+local on = not CC.isFav(id)
+sfx(on and "on" or "off")
+CC.setFav(id, on)
+local it = CC.items[id]
+if MOB.toast then MOB.toast((it and it.name or "Mod") .. (on and "  added to Favorites" or "  removed from Favorites"), on and GOLD or Color3.fromRGB(200, 200, 200)) end
+end)
+return st
+end
+function CC.used(id)
+for i, v in ipairs(CC.recent) do
+if v == id then table.remove(CC.recent, i) break end
+end
+table.insert(CC.recent, 1, id)
+while #CC.recent > 10 do table.remove(CC.recent) end
+CC.saveLater()
+if CC.refresh then CC.refresh() end
+end
+function CC.paint(id) -- keeps the switch rows in the Command Center in step with the real switch
+local list = CC.rows[id]
+local it = CC.items[id]
+if not list or not it or it.kind ~= "t" then return end
+for i = #list, 1, -1 do
+local b = list[i]
+if b.Parent then
+b.Text = (b:GetAttribute("CCtxt") or it.name) .. (it.obj.on and ": ON" or ": OFF")
+b.BackgroundColor3 = it.obj.on and ON or OFF
+else
+table.remove(list, i)
+end
+end
+end
+function CC.run(it) -- same as pressing the real switch / button
+if not it then return end
+CC.used(it.id)
+if it.kind == "t" then
+local t = it.obj
+t.failed = false
+sfx(not t.on and "on" or "off")
+t.set(not t.on)
+if t.failed then sfx("error") return end
+if MOB.toast then MOB.toast(it.name .. (t.on and "  ON" or "  OFF"), t.on and Color3.fromRGB(110, 255, 140) or Color3.fromRGB(200, 200, 200)) end
+else
+sfx("click")
+local ok, err = pcall(it.obj)
+if not ok then
+warn("[HehHehMenu] " .. it.name .. " failed: " .. tostring(err))
+if MOB.toast then MOB.toast(it.name .. " hit an error", Color3.fromRGB(255, 120, 120)) end
+end
+end
+end
+table.insert(shutdownHooks, function() pcall(store.set, "ccFavs", CC.favs) pcall(store.set, "ccRecent", CC.recent) end)
+end
 local activeToggles = {}
 local function addToggle(page, name, onFn, offFn)
 local GS = MOB.GS
@@ -2115,7 +2264,10 @@ do local c = btn:FindFirstChildOfClass("UITextSizeConstraint") if c then c.MaxTe
 btn.TextXAlignment = Enum.TextXAlignment.Left
 local bpad = Instance.new("UIPadding")
 bpad.PaddingLeft = UDim.new(0, 10)
-bpad.PaddingRight = UDim.new(0, 56)
+local ccIt = MOB.CC.reg(page, "t", name, t, btn) -- v36.43: favorite star
+t.cc = ccIt
+local rpad = ccIt and 80 or 56
+bpad.PaddingRight = UDim.new(0, rpad)
 bpad.Parent = btn
 local pill = Instance.new("Frame")
 pill.AnchorPoint = Vector2.new(1, 0.5)
@@ -2125,7 +2277,8 @@ pill.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
 pill.BorderSizePixel = 0
 pill.Active = false
 pill.ZIndex = btn.ZIndex + 2
-local deco = MOB.unpad(btn, 10, 56)
+local deco = MOB.unpad(btn, 10, rpad)
+if ccIt then MOB.CC.star(deco, ccIt.id, -52) end
 pill.Parent = deco
 local knob = Instance.new("Frame")
 knob.AnchorPoint = Vector2.new(0, 0.5)
@@ -2165,6 +2318,7 @@ end
 end
 if t.gs then GS.put(t.gs, t.on) end
 if t.pm then MOB.PM.put(t.pm, t.on, true) end -- v36.43: saves right away, ON or OFF
+if t.cc then MOB.CC.paint(t.cc.id) end
 if MOB.toggleFx then pcall(MOB.toggleFx, page, name, state) end
 end
 btn.Activated:Connect(function()
@@ -2172,6 +2326,7 @@ t.failed = false
 sfx(not t.on and "on" or "off")
 apply(not t.on)
 if t.failed then sfx("error") return end -- v36.3 fix: the error notice is no longer overwritten by an "OFF" notice
+if t.cc then MOB.CC.used(t.cc.id) end -- v36.43: recently used
 if t.on then MOB.uiPixels(deco) end
 if MOB.toast then MOB.toast(name .. (t.on and "  ON" or "  OFF"), t.on and Color3.fromRGB(110, 255, 140) or Color3.fromRGB(200, 200, 200)) end
 end)
@@ -2192,7 +2347,15 @@ end
 end
 local function addAction(page, text, fn)
 local b = makeButton(page, text)
+local ccIt = MOB.CC.reg(page, "a", text, fn, b) -- v36.43: favorite star
+if ccIt then
+local apad = Instance.new("UIPadding")
+apad.PaddingRight = UDim.new(0, 28)
+apad.Parent = b
+MOB.CC.star(MOB.unpad(b, 0, 28), ccIt.id, -4)
+end
 b.Activated:Connect(function(...)
+if ccIt then MOB.CC.used(ccIt.id) end
 local ok, err = pcall(fn, ...)
 if not ok then
 warn("[HehHehMenu] " .. text .. " failed: " .. tostring(err))
@@ -19917,6 +20080,113 @@ addAction(pp, "Import code into active profile", doImport)
 inBox.FocusLost:Connect(function(enter) if enter then doImport() end end)
 addLabel(pp, "Auto save ON: every change you make is saved into the active profile the moment you do it, including turning a switch OFF. Auto save OFF: changes are not saved until you press SAVE NOW. A new profile starts empty, so clicking it sets everything back to default. Switches inside a profile load in the same way as when you press them.")
 end)
+do -- v36.43 COMMAND CENTER page: favorites, recently used, PC controls
+local CC = MOB.CC
+local GOLD = Color3.fromRGB(255, 200, 40)
+local KEYIDX = {
+[Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4, [Enum.KeyCode.Five] = 5,
+[Enum.KeyCode.Six] = 6, [Enum.KeyCode.Seven] = 7, [Enum.KeyCode.Eight] = 8, [Enum.KeyCode.Nine] = 9,
+}
+function CC.refresh() -- rebuild once (debounced) when something changes while the tab is open
+if CC.pending or not CC.visible() then return end
+CC.pending = true
+task.defer(function()
+CC.pending = false
+if CC.build then CC.build() end
+end)
+end
+local function row(page, it, pfx, suffix)
+local base = (pfx or "") .. it.name .. (suffix or "")
+local b = makeButton(page, base .. (it.kind == "t" and (it.obj.on and ": ON" or ": OFF") or ""))
+b:SetAttribute("CCtxt", base)
+b.BackgroundColor3 = (it.kind == "t" and it.obj.on) and ON or OFF
+local pad = Instance.new("UIPadding")
+pad.PaddingRight = UDim.new(0, 30)
+pad.Parent = b
+CC.star(MOB.unpad(b, 0, 30), it.id, -6)
+b.Activated:Connect(function() CC.run(it) end)
+if it.kind == "t" then
+CC.rows[it.id] = CC.rows[it.id] or {}
+table.insert(CC.rows[it.id], b)
+end
+return b
+end
+function CC.build()
+local page = MOB.ccP
+if not page or CC.building then return end
+CC.building = true
+local keep = page.CanvasPosition
+for _, c in ipairs(page:GetChildren()) do
+if c:IsA("GuiObject") then c:Destroy() end
+end
+CC.rows = {}
+local ok, err = pcall(function()
+addHeader(page, "COMMAND CENTER")
+addLabel(page, "Tap the diamond at the right of any switch or button in the menu to favorite it (gold = favorite). Your favorites and recently used mods show up here so you can run them from one place. Tap a diamond here to remove it.")
+local shown, hidden = 0, 0
+local favItems = {}
+for _, id in ipairs(CC.favs) do
+local it = CC.items[id]
+if it then table.insert(favItems, it) else hidden += 1 end
+end
+addHeader(page, "FAVORITES (" .. #favItems .. ")")
+if #favItems == 0 then
+addLabel(page, "No favorites yet. Open any tab and tap the diamond next to a mod.")
+end
+for i, it in ipairs(favItems) do
+row(page, it, i <= 9 and ("[Alt+" .. i .. "] ") or nil, nil)
+end
+if hidden > 0 then
+addLabel(page, hidden .. " favorite(s) are not available here (they belong to a game section that is not in this game).")
+end
+if #favItems > 0 then
+addAction(page, "Turn all favorite switches OFF", function()
+local n = 0
+for _, it in ipairs(favItems) do
+if it.kind == "t" and it.obj.on then pcall(it.obj.set, false) n += 1 end
+end
+if MOB.toast then MOB.toast(n .. " favorite switch(es) turned off", Color3.fromRGB(200, 200, 200)) end
+end)
+end
+addHeader(page, "RECENTLY USED")
+local rc = 0
+for _, id in ipairs(CC.recent) do
+local it = CC.items[id]
+if it then
+rc += 1
+row(page, it, nil, "  [" .. it.tab .. "]")
+end
+end
+if rc == 0 then addLabel(page, "Nothing used yet. Switches and buttons you press show up here (newest first, up to 10).") end
+if rc > 0 then
+addAction(page, "Clear recently used", function()
+CC.recent = {}
+store.set("ccRecent", CC.recent)
+CC.build()
+end)
+end
+addHeader(page, "PC CONTROLS")
+addLabel(page, "MENU: Right Shift = show / hide the menu. Z = Fix Stuck Mouse. Alt + 1 to 9 = run your 1st to 9th favorite (the [Alt+N] tags above); a switch toggles, a button runs.")
+addLabel(page, "MOVE: Fly = W A S D, Space up, Left Ctrl down, Left Shift boost, B brake. Sprint = hold Left Shift. Glide = hold Space in the air. Fast Fall = hold Left Ctrl in the air. Blink = F. Blink Key = B. Charge Jump = hold Space on the ground, let go to launch.")
+addLabel(page, "EXTRA: Dash = Q. Zoom = hold C. Blink Dash = Q (3 charges). Freecam = W A S D, Q / E down / up, hold Right Mouse to look, Shift = fast.")
+addLabel(page, "OP MODS: Ground Slam = G. Telekinesis = click a part to grab it, then R drop, F freeze, G formation, V throw mode, T throw, Y orbit, U force blast, H grab cone, N boomerang on every throw, J recall, scroll = push / pull, Q / E build anchor / unanchor (Build mode).")
+addLabel(page, "BLOX FRUITS: F6 = Auto Grind, F7 = Auto Quest + Farm, F8 = Ultra Fast Grind.")
+end)
+if not ok then warn("[HehHehMenu] Command Center build failed: " .. tostring(err)) end
+CC.building = false
+task.defer(function() if page.Parent then page.CanvasPosition = keep end end)
+end
+local altc = UIS.InputBegan:Connect(function(i, gp)
+if gp or unloaded then return end
+local n = KEYIDX[i.KeyCode]
+if not n or UIS:GetFocusedTextBox() then return end
+if not (UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)) then return end
+local id = CC.favs[n]
+local it = id and CC.items[id]
+if it then pcall(CC.run, it) end
+end)
+table.insert(shutdownHooks, function() altc:Disconnect() end)
+end
 do -- v36.43: UPDATE CHECKER: every 15s it looks at the newest script on GitHub; if it is a newer version this one stops working and shows "New update available" + "Restart script"
 local CUR = HH_UPDATE.version -- set at the very top of the script
 local host, path = HH_UPDATE.host, HH_UPDATE.path
