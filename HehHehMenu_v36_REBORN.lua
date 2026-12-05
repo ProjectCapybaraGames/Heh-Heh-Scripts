@@ -1,4 +1,4 @@
--- HEH HEH MENU REBORN V36.42 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- HEH HEH MENU REBORN V36.43 PC-ONLY (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -622,7 +622,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -150, 1, 0)
 title.Position = UDim2.fromOffset(8, 0)
 title.BackgroundTransparency = 1
-title.Text = "REBORN V36.42  //  HEH HEH MENU"
+title.Text = "REBORN V36.43  //  HEH HEH MENU"
 title.Font = FONT
 title.TextSize = 20
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -1874,12 +1874,29 @@ b.MouseEnter:Connect(function() sfx("hover") end)
 if not silent then b.Activated:Connect(function() sfx("click") end) end
 return b
 end
--- v36.32 PROFILE MANAGER: every switch + stepper in the menu registers here; 3 profiles hold their values.
+-- v36.32 PROFILE MANAGER: every switch + stepper in the menu registers here; v36.43: 9 profiles (all renameable) hold their values.
 -- Auto save writes changes into the ACTIVE profile, clicking a profile loads it, and the active profile loads again on join.
-MOB.PM = { auto = store.get("pmAuto", true), active = store.get("pmActive", 1), regs = {}, order = {}, names = {}, data = {}, dirty = {}, loading = false, open = true, tok = 0 }
+MOB.PM = { auto = store.get("pmAuto", true), active = store.get("pmActive", 1), labels = store.get("pmLabels", {}), regs = {}, order = {}, names = {}, data = {}, dirty = {}, loading = false, open = true, tok = 0 }
 do
 local PM = MOB.PM
-if type(PM.active) ~= "number" or PM.active < 1 or PM.active > 3 then PM.active = 1 end
+if type(PM.active) ~= "number" or PM.active < 1 or PM.active > 9 then PM.active = 1 end
+if type(PM.labels) ~= "table" then PM.labels = {} end
+PM.COUNT = 9
+function PM.label(n) -- v36.43: custom name of a profile (or "Profile N")
+local l = PM.labels[tostring(n)]
+if type(l) == "string" and l ~= "" then return l end
+return "Profile " .. n
+end
+function PM.rename(n, text) -- v36.43: blank text = back to the default name
+local t = string.gsub(tostring(text or ""), "[%c]", "")
+t = string.gsub(t, "^%s+", "")
+t = string.gsub(t, "%s+$", "")
+t = string.sub(t, 1, 20)
+if t == "" then PM.labels[tostring(n)] = nil else PM.labels[tostring(n)] = t end
+store.set("pmLabels", PM.labels)
+PM.refresh()
+return PM.label(n)
+end
 local SKIP_TABS = { ["Settings"] = true, ["Profile Manager"] = true }
 local function tabOf(p)
 for n, pg in pairs(pages) do
@@ -1913,10 +1930,11 @@ for n in pairs(PM.dirty) do store.set("pm_p" .. n, PM.prof(n)) end
 PM.dirty = {}
 PM.refresh()
 end
-function PM.put(reg, v)
+function PM.put(reg, v, now) -- v36.43: now = write to disk right away (used when a switch changes, on OR off)
 if not reg or PM.open or PM.loading or unloaded or not PM.auto then return end
 PM.prof(PM.active)[reg.id] = v
 PM.dirty[PM.active] = true
+if now then PM.flush() return end
 PM.tok += 1
 local my = PM.tok
 task.delay(0.6, function() if my == PM.tok then PM.flush() end end)
@@ -1931,6 +1949,37 @@ end
 PM.dirty[PM.active] = true
 PM.flush()
 return n
+end
+function PM.sweep() -- v36.43: catches switches that turned OFF (or changed) without a click, e.g. turned off by an error or by another feature
+if PM.open or PM.loading or PM.busy or unloaded or not PM.auto then return end
+local d = PM.prof(PM.active)
+local changed = false
+for _, reg in ipairs(PM.order) do
+local ok, v = pcall(reg.get)
+if ok and v ~= nil then
+local saved = d[reg.id]
+if saved == nil then
+if v ~= reg.default then d[reg.id] = v changed = true end
+elseif saved ~= v then
+d[reg.id] = v
+changed = true
+end
+end
+end
+if changed then
+PM.dirty[PM.active] = true
+PM.flush()
+end
+end
+function PM.startSweep()
+if PM.sweeping then return end
+PM.sweeping = true
+task.spawn(function()
+while not unloaded do
+task.wait(1.5)
+pcall(PM.sweep)
+end
+end)
 end
 function PM.clear(n)
 PM.data[n] = {}
@@ -1960,7 +2009,7 @@ end
 end
 PM.loading = false
 PM.busy = false
-if MOB.toast and not unloaded then MOB.toast("Profile " .. n .. " loaded (" .. applied .. " changed)", Color3.fromRGB(150, 220, 255)) end
+if MOB.toast and not unloaded then MOB.toast(PM.label(n) .. " loaded (" .. applied .. " changed)", Color3.fromRGB(150, 220, 255)) end
 PM.refresh()
 end
 function PM.switch(n)
@@ -2096,13 +2145,14 @@ MOB.TS:Create(btn, TweenInfo.new(0.16), { BackgroundColor3 = OFF }):Play()
 MOB.TS:Create(knob, TweenInfo.new(0.18), { Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = Color3.fromRGB(190, 190, 190) }):Play()
 MOB.TS:Create(pill, TweenInfo.new(0.16), { BackgroundColor3 = Color3.fromRGB(14, 14, 18) }):Play() -- v36.3 fix: the pill stayed green after an error
 t.failed = true
+if t.pm then MOB.PM.put(t.pm, false, true) end -- v36.43: a switch that was turned off by an error is saved as OFF too
 pcall(function() if offFn then offFn() end end)
 if MOB.toast then MOB.toast(name .. " hit an error and was turned off", Color3.fromRGB(255, 120, 120)) end
 return
 end
 end
 if t.gs then GS.put(t.gs, t.on) end
-if t.pm then MOB.PM.put(t.pm, t.on) end
+if t.pm then MOB.PM.put(t.pm, t.on, true) end -- v36.43: saves right away, ON or OFF
 if MOB.toggleFx then pcall(MOB.toggleFx, page, name, state) end
 end
 btn.Activated:Connect(function()
@@ -8156,12 +8206,13 @@ unbindAim()
 end)
 end
 addHeader(gamesP, "AUTO GET GUN")
-addLabel(gamesP, "When the sheriff's gun drops, teleports you to it, grabs it, and teleports you back. Won't run if you're the murderer or already have the Gun. Turn Ghost off first.")
+addLabel(gamesP, "When the sheriff's gun drops, teleports you to it, grabs it, and teleports you back. Won't run if you're the murderer or already have the Gun. If you die, it stops going for the gun (until you respawn and a new gun drops). Turn Ghost off first.")
 do
 local on = false
 local gToken = 0
 local drops = {}
 local dConn
+local deadChar -- v36.43: the character that died: no more trips to the gun for it
 local function track(d)
 if d.Name == "GunDrop" and d:IsA("BasePart") then drops[d] = true end
 end
@@ -8170,6 +8221,7 @@ gToken += 1
 local my = gToken
 on = true
 drops = {}
+deadChar = nil
 for _, d in ipairs(workspace:GetDescendants()) do track(d) end
 if dConn then dConn:Disconnect() end
 dConn = workspace.DescendantAdded:Connect(track)
@@ -8179,14 +8231,19 @@ local c = player.Character
 local root = c and c:FindFirstChild("HumanoidRootPart")
 local hum = c and c:FindFirstChildOfClass("Humanoid")
 local target
+if c and hum and hum.Health <= 0 and c ~= deadChar then -- v36.43: you died: quit trying to get the gun
+deadChar = c
+drops = {}
+end
 for d in pairs(drops) do
 if d.Parent then target = d break else drops[d] = nil end
 end
-if target and root and hum and hum.Health > 0 and not ghostChar
+if target and c ~= deadChar and root and hum and hum.Health > 0 and not ghostChar
 and not hasTool(player, "Gun") and not hasTool(player, "Knife") then
 local origin = root.CFrame
 local t0 = os.clock()
-while on and my == gToken and target.Parent and not hasTool(player, "Gun") and os.clock() - t0 < 3 do
+while on and my == gToken and target.Parent and not hasTool(player, "Gun") and os.clock() - t0 < 3
+and hum.Parent and hum.Health > 0 and root.Parent and player.Character == c do
 root.AssemblyLinearVelocity = Vector3.zero
 root.CFrame = CFrame.new(target.Position + Vector3.new(0, 2, 0))
 if fti then
@@ -8195,11 +8252,14 @@ pcall(fti, root, target, 1)
 end
 task.wait(0.05)
 end
-if root.Parent then
+if (not hum.Parent) or hum.Health <= 0 or (not root.Parent) or player.Character ~= c then
+deadChar = c -- v36.43: died (or reset) on the way: give up on the gun
+drops = {}
+else
 root.AssemblyLinearVelocity = Vector3.zero
 root.CFrame = origin
-end
 if not hasTool(player, "Gun") then task.wait(1.5) end -- couldn't grab it, don't spam
+end
 end
 task.wait(0.15)
 end
@@ -8209,6 +8269,7 @@ on = false
 gToken += 1
 if dConn then dConn:Disconnect() dConn = nil end
 drops = {}
+deadChar = nil
 end)
 end
 end
@@ -8469,7 +8530,7 @@ main.Position = UDim2.fromScale(0.5, 0.5)
 end)
 addHeader(settingsP, "SCRIPT")
 addLabel(settingsP, "Shut Off Script turns every toggle off, undoes the changes the menu made, and removes the menu completely. To use it again, run the script again.")
-local function unload()
+local function unload(keepGui) -- v36.43: keepGui = update lock: everything is shut off but the window stays up
 if unloaded then return end
 unloaded = true
 sfx("close")
@@ -8518,10 +8579,16 @@ end
 cc:Destroy()
 local snd = SoundService:FindFirstChild("HH_Music")
 if snd then snd:Destroy() end
+if keepGui then
+gui.Name = "HehUpdate" -- renamed so cleanGuis leaves it alone
+MOB.cleanGuis()
+else
 MOB.cleanGuis()
 gui:Destroy()
 end
+end
 _G.HH_UNLOAD = unload
+MOB.unload = unload
 local armed = false
 local offBtn
 offBtn = addAction(settingsP, "Shut Off Script", function()
@@ -11434,7 +11501,7 @@ end
 end)
 end)
 addAction(trollP, "Say Menu Credit In Chat", function()
-MOB.sendChat("HEH HEH MENU REBORN V36.42 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V36.43 LOADED - Creator: " .. MOB.CREATOR)
 end)
 end)()
 ;(function()
@@ -19731,6 +19798,7 @@ MOB.PM.open = false
 pcall(MOB.PM.refresh)
 pcall(MOB.PM.boot)
 MOB.PM.loading, MOB.PM.busy = false, false
+MOB.PM.startSweep() -- v36.43
 end)
 pcall(function()
 addHeader(settingsP, "SAVED GAME SETTINGS")
@@ -19742,21 +19810,30 @@ MOB.GS.clear()
 if MOB.toast then MOB.toast("Saved MM2 + Bee Swarm settings cleared", ACCENT) end
 end)
 end)
-pcall(function() -- v36.32 Profile Manager page
+pcall(function() -- v36.32 Profile Manager page (v36.43: 9 profiles, rename, manual save)
 local PM, pp = MOB.PM, MOB.profileP
-local codeBox
+local codeBox, nameBox
+local renSel = PM.active
 addHeader(pp, "PROFILE MANAGER")
 addLabel(pp, store.persistent
-and "Pick a profile and every switch and stepper in the menu changes to what that profile saved. The active profile loads by itself when you join. Profiles are saved on this device."
+and "Pick a profile and every switch and stepper in the menu changes to what that profile saved. The active profile loads by itself when you join. You have 9 profiles and every one can be renamed. Profiles are saved on this device."
 or "Your executor has no writefile, so profiles only last until you leave the game.")
 local autoT = addToggle(pp, "Auto save mod settings", function()
 PM.auto = true
 store.set("pmAuto", true)
+local n = PM.saveNow() -- v36.43: turning auto save on saves everything once straight away
+if MOB.toast then MOB.toast("Auto save ON - saved " .. n .. " settings to " .. PM.label(PM.active), Color3.fromRGB(110, 255, 140)) end
 end, function()
 PM.auto = false
 store.set("pmAuto", false)
 end)
 if PM.auto then autoT.set(true) end
+addHeader(pp, "MANUAL SAVE")
+addAction(pp, "SAVE NOW (manual save to active profile)", function()
+local n = PM.saveNow()
+if MOB.toast then MOB.toast("Saved " .. n .. " settings to " .. PM.label(PM.active), Color3.fromRGB(110, 255, 140)) end
+end)
+addLabel(pp, "Manual save works whether auto save is on or off: it writes every switch (ON and OFF) and stepper right now into the active profile.")
 addHeader(pp, "PROFILES")
 local pbtn = {}
 local function count(n)
@@ -19765,28 +19842,39 @@ for _ in pairs(PM.prof(n)) do c += 1 end
 return c
 end
 function PM.refresh()
-for i = 1, 3 do
+for i = 1, PM.COUNT do
 local b = pbtn[i]
 if b and b.Parent then
 local on = PM.active == i
-b.Text = "Profile " .. i .. (on and "  [ACTIVE]" or "") .. "  (" .. count(i) .. " saved)"
+b.Text = PM.label(i) .. (on and "  [ACTIVE]" or "") .. "  (" .. count(i) .. " saved)"
 b.BackgroundColor3 = on and ON or OFF
 end
 end
+if nameBox and nameBox.Parent then nameBox.PlaceholderText = "New name for slot " .. renSel .. " (now: " .. PM.label(renSel) .. ")" end
 if codeBox and codeBox.Parent and not PM.open then codeBox.Text = PM.makeCode() end
 end
-for i = 1, 3 do
+for i = 1, PM.COUNT do
 pbtn[i] = addAction(pp, "Profile " .. i, function() PM.switch(i) end)
 end
+addHeader(pp, "RENAME A PROFILE")
+addLabel(pp, "Pick the slot (1-9) with the stepper, type a name (up to 20 letters), then press Rename or Enter. Leave the box empty and press Rename to go back to the default name.")
+addStepper(pp, "Slot to rename (1-9)", 1, 9, 1, renSel, function(v)
+renSel = math.clamp(math.floor(v + 0.5), 1, 9)
+if nameBox and nameBox.Parent then nameBox.PlaceholderText = "New name for slot " .. renSel .. " (now: " .. PM.label(renSel) .. ")" end
+end)
+nameBox = makeBox(pp, "New name for slot " .. renSel)
+local function doRename()
+local nm = PM.rename(renSel, nameBox.Text)
+nameBox.Text = ""
+if MOB.toast then MOB.toast("Slot " .. renSel .. " is now called " .. nm, Color3.fromRGB(110, 255, 140)) end
+end
+addAction(pp, "Rename selected slot", doRename)
+nameBox.FocusLost:Connect(function(enter) if enter then doRename() end end)
 PM.refresh()
 addHeader(pp, "ACTIONS")
-addAction(pp, "Save current settings to active profile", function()
-local n = PM.saveNow()
-if MOB.toast then MOB.toast("Saved " .. n .. " settings to Profile " .. PM.active, Color3.fromRGB(110, 255, 140)) end
-end)
 addAction(pp, "Clear active profile's saved settings", function()
 PM.clear(PM.active)
-if MOB.toast then MOB.toast("Profile " .. PM.active .. " cleared", ACCENT) end
+if MOB.toast then MOB.toast(PM.label(PM.active) .. " cleared", ACCENT) end
 end)
 addHeader(pp, "SHARE CODE")
 addLabel(pp, "Your code is made from your current switches and steppers. Send it to a friend: they paste it into the box below and their active profile becomes a copy of your settings.")
@@ -19808,15 +19896,161 @@ local function doImport()
 local ok, a, b = PM.import(inBox.Text)
 if ok then
 inBox.Text = ""
-if MOB.toast then MOB.toast("Code imported into Profile " .. PM.active .. " (" .. a .. " of " .. b .. " settings found)", Color3.fromRGB(110, 255, 140)) end
+if MOB.toast then MOB.toast("Code imported into " .. PM.label(PM.active) .. " (" .. a .. " of " .. b .. " settings found)", Color3.fromRGB(110, 255, 140)) end
 elseif MOB.toast then
 MOB.toast(a, Color3.fromRGB(255, 120, 120))
 end
 end
 addAction(pp, "Import code into active profile", doImport)
 inBox.FocusLost:Connect(function(enter) if enter then doImport() end end)
-addLabel(pp, "Auto save ON: every change you make is saved into the active profile. Auto save OFF: changes are not saved until you press Save. A new profile starts empty, so clicking it sets everything back to default. Switches inside a profile load in the same way as when you press them.")
+addLabel(pp, "Auto save ON: every change you make is saved into the active profile the moment you do it, including turning a switch OFF. Auto save OFF: changes are not saved until you press SAVE NOW. A new profile starts empty, so clicking it sets everything back to default. Switches inside a profile load in the same way as when you press them.")
 end)
+do -- v36.43: UPDATE CHECKER: every 15s it looks at the newest script on GitHub; if it is a newer version this one stops working and shows "New update available" + "Restart script"
+local CUR = "36.43" -- keep the same as the "REBORN V.." number on line 1
+local host = "raw.githubusercontent." .. "com"
+local path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua"
+local function url() return "https://" .. host .. path .. "?t=" .. tostring(os.time()) end -- ?t= so GitHub's cache hands out the newest file
+local function verParts(v)
+local t = {}
+for n in string.gmatch(tostring(v), "%d+") do t[#t + 1] = tonumber(n) end
+return t
+end
+local function isNewer(a, b)
+local x, y = verParts(a), verParts(b)
+for i = 1, math.max(#x, #y) do
+local p, q = x[i] or 0, y[i] or 0
+if p ~= q then return p > q end
+end
+return false
+end
+local function fetchHead() -- only the first part of the file is needed (the version is on line 1)
+local env = getfenv()
+local req = env.request or env.http_request or (env.syn and env.syn.request) or (env.http and env.http.request)
+if req then
+local ok, res = pcall(req, { Url = url(), Method = "GET", Headers = { Range = "bytes=0-799" } })
+if ok and type(res) == "table" and (res.StatusCode == 200 or res.StatusCode == 206) and type(res.Body) == "string" then
+return string.sub(res.Body, 1, 800)
+end
+end
+local ok, body = pcall(function() return game:HttpGet(url()) end)
+if ok and type(body) == "string" then return string.sub(body, 1, 800) end
+return nil
+end
+local function showLock(remote)
+local mainF, guiF = main, gui
+local ov = Instance.new("Frame")
+ov.Name = "HH_UpdateLock"
+ov.Position = UDim2.fromOffset(0, 40)
+ov.Size = UDim2.new(1, 0, 1, -40)
+ov.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+ov.BackgroundTransparency = 0
+ov.BorderSizePixel = 0
+ov.Active = true -- swallows every click so nothing underneath works
+ov.ZIndex = 9000
+ov.Parent = mainF
+local lay = Instance.new("UIListLayout")
+lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+lay.VerticalAlignment = Enum.VerticalAlignment.Center
+lay.Padding = UDim.new(0, 14)
+lay.SortOrder = Enum.SortOrder.LayoutOrder
+lay.Parent = ov
+local function lbl(text, h, maxSize, order, col)
+local l = Instance.new("TextLabel")
+l.Size = UDim2.new(0.9, 0, 0, h)
+l.BackgroundTransparency = 1
+l.Font = FONT
+l.TextScaled = true
+l.TextWrapped = true
+l.Text = text
+l.TextColor3 = col or WHITE
+l.LayoutOrder = order
+l.ZIndex = 9001
+local c = Instance.new("UITextSizeConstraint")
+c.MaxTextSize, c.MinTextSize = maxSize, 8
+c.Parent = l
+l.Parent = ov
+return l
+end
+lbl("New update available", 44, 34, 1, Color3.fromRGB(255, 220, 90))
+lbl("Version " .. tostring(remote) .. " is out (this one is " .. CUR .. "). This version has stopped working. Press Restart script to load the new one.", 56, 16, 2, Color3.fromRGB(200, 200, 200))
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.fromOffset(260, 50)
+btn.Font = FONT
+btn.TextSize = 20
+btn.Text = "Restart script"
+btn.TextColor3 = WHITE
+btn.BorderSizePixel = 0
+btn.LayoutOrder = 3
+btn.ZIndex = 9001
+acc(btn)
+btn.Parent = ov
+block(btn, 2)
+local busy = false
+btn.Activated:Connect(function()
+if busy then return end
+busy = true
+btn.Text = "Restarting..."
+task.spawn(function()
+local ok, body = pcall(function() return game:HttpGet(url()) end)
+if not ok or type(body) ~= "string" or body == "" then
+warn("[HehHehMenu] Update download failed: " .. tostring(body))
+btn.Text = "Download failed - tap to retry"
+busy = false
+return
+end
+local func, err = loadstring(body)
+if not func then
+warn("COMPILE ERROR:", err)
+btn.Text = "Update has an error - tap to retry"
+busy = false
+return
+end
+pcall(function() guiF:Destroy() end)
+func()
+end)
+end)
+local cb = Instance.new("TextButton")
+cb.Size = UDim2.fromOffset(160, 32)
+cb.Font = FONT
+cb.TextSize = 15
+cb.Text = "Close menu"
+cb.TextColor3 = WHITE
+cb.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+cb.BorderSizePixel = 0
+cb.LayoutOrder = 4
+cb.ZIndex = 9001
+cb.Parent = ov
+block(cb, 2)
+cb.Activated:Connect(function() pcall(function() guiF:Destroy() end) end)
+end
+local function lock(remote)
+if MOB.updateAvail then return end
+MOB.updateAvail = true
+pcall(function() MOB.PM.flush() end)
+MOB.PM.loading = true -- nothing gets saved while the menu is locked
+pcall(function() MOB.unload(true) end) -- turns every toggle off, undoes the menu's changes, stops every loop and hotkey
+pcall(showLock, remote)
+pcall(function() MOB.setMenu(true) end)
+if MOB.toast then pcall(MOB.toast, "New update available - open the menu and press Restart script", Color3.fromRGB(255, 220, 90)) end
+end
+MOB.checkUpdateNow = function() -- one check; returns the newer version number or nil
+local head = fetchHead()
+local v = head and string.match(head, "REBORN V([%d%.]+)")
+if v and isNewer(v, CUR) then return v end
+return nil
+end
+task.spawn(function()
+task.wait(8)
+while not unloaded and not MOB.updateAvail do
+local ok, v = pcall(MOB.checkUpdateNow)
+if ok and v then
+lock(v)
+break
+end
+task.wait(15)
+end
+end)
+end
 pcall(function() -- About text is built from what the menu actually contains
 local names = {}
 for _, c in ipairs(tabBar:GetChildren()) do
@@ -19824,7 +20058,7 @@ if c:IsA("TextButton") then table.insert(names, c.Text) end
 end
 addHeader(settingsP, "ABOUT")
 MOB.regCredit(addLabel(settingsP, MOB.CREDIT), true)
-addLabel(settingsP, "Heh Heh Menu REBORN V36.42 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
+addLabel(settingsP, "Heh Heh Menu REBORN V36.43 (PC + mobile). " .. #names .. " tabs: " .. table.concat(names, ", ") .. ". Tap the HH button (or press Right Shift) to open / close the menu. The window scales to your screen on its own; use Menu Size to make it bigger or smaller.")
 end)
 do -- v36.3 loader helpers: pixel shutters + text scramble
 function MOB.shutterMake(parent, color, startScale)
@@ -19997,7 +20231,7 @@ gB.Parent.Position = UDim2.fromOffset(200, 110)
 end
 end)
 local sc3 = mkText("Menu", 200, 110, 400, 70, Enum.TextXAlignment.Center, 64, WHITE)
-local sc4 = mkText("Heh Heh Menu REBORN V36.42", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
+local sc4 = mkText("Heh Heh Menu REBORN V36.43", 200, 165, 400, 24, Enum.TextXAlignment.Center, 16, Color3.fromRGB(170, 170, 185))
 local sc5 = mkText("Welcome, " .. tostring((game:GetService("Players").LocalPlayer or {}).Name or "Player"), 200, 205, 400, 30, Enum.TextXAlignment.Center, 24, accent)
 local tagF = Instance.new("Frame") -- v36: REBORN stamp that slams onto the logo
 tagF.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -20038,7 +20272,7 @@ tvt.Size = UDim2.fromScale(1, 1)
 tvt.BackgroundTransparency = 1
 tvt.Font = FONT
 tvt.TextSize = 20
-tvt.Text = "V36.42"
+tvt.Text = "V36.43"
 tvt.TextColor3 = BLACK
 tvt.ZIndex = 7
 tvt.Parent = tagV
@@ -20219,7 +20453,7 @@ verL.Font = FONT
 verL.TextSize = 14
 verL.TextXAlignment = Enum.TextXAlignment.Right
 verL.TextColor3 = accent
-verL.Text = "REBORN V36.42  //  PC"
+verL.Text = "REBORN V36.43  //  PC"
 verL.ZIndex = 5
 verL.Parent = bgf
 MOB.verL = verL
@@ -20379,7 +20613,7 @@ local a = (i / 8) * math.pi * 2
 f.Position = UDim2.new(0.5, math.cos(a) * 14 - 205, 0.72, math.sin(a) * 14)
 f.BackgroundTransparency = ((sp0 * 8 - i) % 8) / 8
 end
-if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V36.42  //  PC  //  T+%.1fs", os.clock() - t0) end
+if MOB.verL and MOB.verL.Parent then MOB.verL.Text = string.format("REBORN V36.43  //  PC  //  T+%.1fs", os.clock() - t0) end
 end)
 local ot = 0
 lbind(RunService.RenderStepped, function(dt)
@@ -20554,14 +20788,14 @@ table.insert(logLines, t)
 if #logLines > 5 then table.remove(logLines, 1) end
 logL.Text = table.concat(logLines, "\n")
 end
-logLine("[..] booting Heh Heh Menu REBORN V36.42")
+logLine("[..] booting Heh Heh Menu REBORN V36.43")
 task.spawn(function()
 local stages = {
 { "Forging blocks...", 0.25, "[OK] block engine online" },
 { "Stacking tabs...", 0.55, "[OK] tabs assembled" },
 { "Painting REBORN theme...", 0.8, "[OK] theme + saves loaded" },
 { "Final touches...", 0.95, "[OK] hotkeys armed" },
-{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.42 ready" },
+{ "REBORN!", 1, "[OK] Heh Heh Menu REBORN V36.43 ready" },
 }
 local stageWaits = { 1.3, 1.3, 1.3, 1.0, 0.4 } -- v35.1: bar finishes at 6.4s, exit adds ~1.1s = 7.5s total
 for si, stage in ipairs(stages) do
@@ -20654,7 +20888,7 @@ Scale = MOB.fit(),
 task.spawn(function()
 task.wait(0.5)
 if not unloaded and MOB.sendChat then
-MOB.sendChat("HEH HEH MENU REBORN V36.42 LOADED - Creator: " .. MOB.CREATOR)
+MOB.sendChat("HEH HEH MENU REBORN V36.43 LOADED - Creator: " .. MOB.CREATOR)
 end
 end)
 end)
