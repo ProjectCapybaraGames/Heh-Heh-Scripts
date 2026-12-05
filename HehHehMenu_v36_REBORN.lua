@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.74", -- << CHANGE THIS to the new version number (e.g. "37.75")
+version = "37.75", -- << CHANGE THIS to the new version number (e.g. "37.76")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -103,6 +103,7 @@ SFX.shutter = { { SLASH, 0.7, 0.8, 0 }, { BASS, 1.0, 0.6, 0 }, { EXPL, 1.6, 0.5,
 SFX.type = { { CLICK, 2.6, 0.18, 0 } }
 SFX.whooshUp = { { SLASH, 1.2, 0.6, 0 }, { PING, 1.8, 0.25, 0.1 } }
 SFX.toast = { { PING, 1.9, 0.25, 0 } }
+SFX.sparkle = { { PING, 2.6, 0.16, 0 }, { PING, 3.4, 0.12, 0.05 }, { CLICK, 2.0, 0.2, 0 } } -- v37.75: button pixel burst
 end
 local SETTINGS = { sfx = store.get("sfx", true), vol = store.get("sfxVol", 0.6), toasts = store.get("toasts", true) }
 local sfx
@@ -1094,6 +1095,11 @@ local THEMES = {
 { "Sakura", Color3.fromRGB(255, 170, 200) }, { "Bubblegum", Color3.fromRGB(255, 120, 220) },
 { "Vaporwave", Color3.fromRGB(255, 113, 206) }, { "Silver", Color3.fromRGB(190, 195, 205) },
 { "Steel", Color3.fromRGB(120, 140, 160) },
+{ "Sapphire", Color3.fromRGB(15, 82, 186) }, { "Jade", Color3.fromRGB(0, 168, 107) }, { "Ruby Red", Color3.fromRGB(224, 17, 95) },
+{ "Copper", Color3.fromRGB(205, 127, 50) }, { "Bronze", Color3.fromRGB(176, 120, 60) }, { "Rust", Color3.fromRGB(183, 65, 14) },
+{ "Neon Pink", Color3.fromRGB(255, 20, 200) }, { "Electric Purple", Color3.fromRGB(191, 0, 255) }, { "Orchid", Color3.fromRGB(218, 112, 214) },
+{ "Peacock", Color3.fromRGB(0, 140, 160) }, { "Seafoam", Color3.fromRGB(120, 230, 200) }, { "Cotton Candy", Color3.fromRGB(255, 188, 217) },
+{ "Lemonade", Color3.fromRGB(255, 250, 90) }, { "Smoke", Color3.fromRGB(150, 150, 160) }, { "Midnight Blue", Color3.fromRGB(30, 50, 160) },
 { "Rainbow" },
 }
 do -- v36.3: Custom colour + animated palette themes (they cycle through their colours; speed is adjustable)
@@ -1110,6 +1116,16 @@ pal("Gold Shine", C(255, 185, 30), C(255, 245, 170), C(255, 185, 30))
 pal("Toxic Pulse", C(57, 255, 20), C(20, 120, 10))
 pal("Sakura Fade", C(255, 170, 200), C(255, 255, 255), C(255, 90, 130))
 pal("Ice Fire", C(0, 200, 255), C(255, 80, 20))
+pal("Synthwave", C(255, 50, 200), C(80, 60, 255), C(0, 230, 255))
+pal("Sunset Drive", C(255, 200, 60), C(255, 90, 110), C(150, 60, 230))
+pal("Deep Space", C(30, 40, 160), C(150, 60, 230), C(255, 90, 200))
+pal("Emerald Flow", C(0, 200, 110), C(130, 255, 190), C(0, 140, 120))
+pal("Electric Storm", C(255, 255, 255), C(80, 140, 255), C(150, 60, 255))
+pal("Lava Lamp", C(255, 60, 0), C(255, 170, 0), C(220, 30, 120))
+pal("Pastel Dream", C(255, 188, 217), C(190, 170, 255), C(150, 235, 255), C(190, 255, 200))
+pal("Blood Moon", C(150, 0, 20), C(255, 60, 40), C(90, 0, 10))
+pal("Neon City", C(255, 20, 147), C(0, 255, 255), C(252, 238, 10))
+pal("Toxic Rain", C(140, 255, 0), C(0, 200, 120), C(20, 90, 30))
 local tokens = {}
 function MOB.saveSoon(k, v) -- one disk write after you stop holding a stepper
 tokens[k] = (tokens[k] or 0) + 1
@@ -1888,6 +1904,54 @@ b:SetAttribute("S", (string.gsub(string.lower(b.Text), ": o[nf]+$", "")))
 end)
 b.MouseEnter:Connect(function() sfx("hover") end)
 if not silent then b.Activated:Connect(function() sfx("click") end) end
+do -- v37.75: blocky hover underline that slides in + a pixel burst and flash when you click
+local hb = Instance.new("Frame")
+hb.Name = "HoverBar"
+hb.AnchorPoint = Vector2.new(0, 1)
+hb.Position = UDim2.new(0, 0, 1, 0)
+hb.Size = UDim2.new(0, 0, 0, 2)
+hb.BorderSizePixel = 0
+hb.Active = false
+hb.ZIndex = b.ZIndex + 1
+acc(hb)
+hb.Parent = b
+b.MouseEnter:Connect(function() MOB.TS:Create(hb, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, 2) }):Play() end)
+b.MouseLeave:Connect(function() MOB.TS:Create(hb, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Size = UDim2.new(0, 0, 0, 2) }):Play() end)
+b.Activated:Connect(function()
+if not MOB.fxOn or not b.Parent then return end
+sfx("sparkle")
+local fl = Instance.new("Frame")
+fl.Name = "ClickFlash"
+fl.Size = UDim2.fromScale(1, 1)
+fl.BackgroundColor3 = WHITE
+fl.BackgroundTransparency = 0.78
+fl.BorderSizePixel = 0
+fl.Active = false
+fl.ZIndex = b.ZIndex + 2
+fl.Parent = b
+MOB.TS:Create(fl, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+Debris:AddItem(fl, 0.3)
+for k = 1, 6 do
+local sq = Instance.new("Frame")
+local sz = math.random(3, 5)
+sq.AnchorPoint = Vector2.new(0.5, 0.5)
+sq.Size = UDim2.fromOffset(sz, sz)
+sq.Position = UDim2.fromScale(0.5, 0.5)
+sq.BackgroundColor3 = (k % 3 == 0) and WHITE or ACCENT
+sq.BorderSizePixel = 0
+sq.Active = false
+sq.ZIndex = b.ZIndex + 3
+sq.Parent = b
+local a = math.random() * math.pi * 2
+local d = math.random(24, 70)
+MOB.TS:Create(sq, TweenInfo.new(0.35 + math.random() * 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+Position = UDim2.new(0.5, math.cos(a) * d * 1.6, 0.5, math.sin(a) * d * 0.4),
+BackgroundTransparency = 1,
+}):Play()
+Debris:AddItem(sq, 0.6)
+end
+end)
+end
 return b
 end
 -- v36.32 PROFILE MANAGER: every switch + stepper in the menu registers here; v36.43: 9 profiles (all renameable) hold their values.
@@ -3787,6 +3851,10 @@ for _, pr in ipairs({
 { "Lava", "Lava", "Carbon" }, { "Void", "Void", "Abyss" }, { "Classic Orange", "Orange", "Carbon" },
 { "Fire Storm", "Fire", "Ruby" }, { "Aurora Night", "Aurora", "Midnight" }, { "Candy Pop", "Candy", "Plum" },
 { "Deep Sea", "Ocean Wave", "Navy" }, { "Galaxy", "Galaxy", "Violet Night" }, { "Golden Hour", "Gold Shine", "Mocha" },
+{ "Synthwave Night", "Synthwave", "Violet Night" }, { "Sunset Drive", "Sunset Drive", "Wine" }, { "Deep Space", "Deep Space", "Abyss" },
+{ "Emerald Dream", "Emerald Flow", "Forest" }, { "Thunder", "Electric Storm", "Midnight" }, { "Lava Lamp", "Lava Lamp", "Carbon" },
+{ "Pastel Sky", "Pastel Dream", "Slate" }, { "Blood Pulse", "Blood Moon", "Ruby" }, { "Neon City", "Neon City", "Midnight" },
+{ "Toxic Rain", "Toxic Rain", "Forest" }, { "Copper Forge", "Copper", "Mocha" }, { "Sapphire Vault", "Sapphire", "Navy" },
 }) do
 addAction(extraP, "Preset: " .. pr[1], function()
 setTheme(pr[2])
@@ -5733,7 +5801,9 @@ local cam = workspace.CurrentCamera
 if cam and cam.CameraType == Enum.CameraType.Custom and (cam.Focus.Position - cam.CFrame.Position).Magnitude < 1.2 then return true end
 return false
 end
-function MOB.fixMouse()
+local slHold = false -- v37.75: true = you pressed Shift to Shift Lock, the fixer stays OFF until you press Shift again (works forever)
+function MOB.fixMouse(fromUser)
+if fromUser then slHold = false end -- pressing Z / the fix button is you asking for a free mouse
 UIS.MouseBehavior = Enum.MouseBehavior.Default
 pcall(function() UIS.MouseIconEnabled = true end) -- v37.74: a hidden cursor is part of the glitch
 pcall(function() if string.find(string.lower(mouse.Icon), "mouselock") then mouse.Icon = "" end end)
@@ -5751,7 +5821,10 @@ local ok, ev = pcall(function() return c:GetBindableToggleEvent() end)
 if ok and ev then ev:Connect(function() lastToggle = os.clock() released = false end) end
 end)
 UIS.InputBegan:Connect(function(i) -- the shift keys / lock button can also be used without the event firing
-if i.KeyCode == Enum.KeyCode.LeftShift or i.KeyCode == Enum.KeyCode.RightShift then lastToggle = os.clock() released = false end
+if i.KeyCode == Enum.KeyCode.LeftShift or i.KeyCode == Enum.KeyCode.RightShift then
+lastToggle = os.clock() released = false
+if not UIS:GetFocusedTextBox() then slHold = not slHold end -- v37.75: Shift on = fixer paused, Shift off = fixer armed again
+end
 end)
 pcall(function() RunService:UnbindFromRenderStep("HH_ShiftLockFix") end)
 pcall(function() -- v37.74: a Modal button inside the menu frees the mouse even while Shift Lock is on
@@ -5788,6 +5861,10 @@ pcall(function() UIS.MouseIconEnabled = true end)
 end
 return
 end
+if slHold then -- v37.75: you turned Shift Lock on yourself, so the fixer leaves the mouse alone until you press Shift again
+stuckSince = nil
+return
+end
 local stuck
 if beh == Enum.MouseBehavior.LockCenter then
 local sl = shiftLockOn()
@@ -5813,11 +5890,11 @@ fixHist = {}
 end
 end)
 table.insert(shutdownHooks, function() pcall(function() RunService:UnbindFromRenderStep("HH_ShiftLockFix") end) end)
-addAction(settingsP, "Fix Stuck Mouse (Shift Lock glitch)  [Press Z]", function() MOB.fixMouse() sfx("confirm") end)
+addAction(settingsP, "Fix Stuck Mouse (Shift Lock glitch)  [Press Z]", function() MOB.fixMouse(true) sfx("confirm") end)
 local zc = UIS.InputBegan:Connect(function(i, gp) -- v36.42: Z key = Fix Stuck Mouse (ignored while typing in a box)
 if gp or unloaded then return end
 if i.KeyCode == Enum.KeyCode.Z and not UIS:GetFocusedTextBox() then
-MOB.fixMouse()
+MOB.fixMouse(true)
 sfx("confirm")
 if MOB.toast then MOB.toast("Mouse fixed (Z)", Color3.fromRGB(110, 255, 140)) end
 end
@@ -6223,17 +6300,42 @@ end
 end
 end
 local noRootT = 0
+local hadRoot, boostAcc, boostUntil = true, 0, 0
+local function orbitSimBoost() -- v37.75: Roblox shrinks your physics range when you die; put it back so parts are yours straight away
+pcall(function() if setsimulationradius then setsimulationradius(1e9, 1e9) end end)
+pcall(function()
+if sethiddenproperty then
+sethiddenproperty(player, "SimulationRadius", 1e9)
+sethiddenproperty(player, "MaximumSimulationRadius", 1e9)
+end
+end)
+pcall(function() player.MaximumSimulationRadius = 1e9 end)
+end
 local function step(dt)
 local r = getRoot()
 if not r then
 noRootT += dt
-if noRootT > 3 and #orbiting > 0 then -- v35.1: character gone (reset/death): let the parts go instead of freezing them in the air
+hadRoot = false
+if noRootT > 0.4 and #orbiting > 0 then -- v37.75: was 3s, parts are released the moment you die -- v35.1: character gone (reset/death): let the parts go instead of freezing them in the air
 for i = #orbiting, 1, -1 do release(orbiting[i]) table.remove(orbiting, i) end
 countLbl.Text = "Orbiting: 0 parts"
 end
 return
 end
 noRootT = 0
+if not hadRoot then -- v37.75: new character after death/reset: start fresh instead of waiting for old cooldowns
+hadRoot = true
+for k in pairs(ignoreUntil) do ignoreUntil[k] = nil end
+scanAcc = 1
+boostUntil = os.clock() + 12
+orbitSimBoost()
+if GhostAPI and GhostAPI.near then pcall(GhostAPI.near, 2) end
+end
+boostAcc += dt
+if boostAcc >= (os.clock() < boostUntil and 0.25 or 2) then -- keep the range up (fast for 12s after respawning)
+boostAcc = 0
+orbitSimBoost()
+end
 scanAcc += dt
 for i = #orbiting, 1, -1 do
 local e = orbiting[i]
@@ -6454,6 +6556,7 @@ end
 local orbitToggle = addToggle(destrP, "Part Orbit", function()
 if hbConn then hbConn:Disconnect() end
 scanAcc = 1
+orbitSimBoost()
 GhostAPI.link("orbit", true) -- while ghosting, the real body follows the clone so you own the parts
 hbConn = RunService.Heartbeat:Connect(step)
 end, function()
@@ -20597,6 +20700,13 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.75", {
+"Shift Lock: press Shift to turn Shift Lock on and the mouse fixer stays off until you press Shift again to turn it off. Works forever, any number of times. Z / the Fix Stuck Mouse button still frees the mouse and re-arms the fixer.",
+"Loading screen now takes 12 seconds and the Go to Heh Heh Menu button appears at 12s.",
+"Part Orbit after dying: parts are released the moment you die, the physics range is raised again on respawn and the orbit rescans straight away (no more waiting about 2 minutes).",
+"25 new themes: 15 colours (Sapphire, Jade, Ruby Red, Copper, Neon Pink ...) and 10 animated palettes (Synthwave, Sunset Drive, Deep Space, Lava Lamp, Neon City ...), plus 12 new presets.",
+"Menu buttons got a sliding hover underline, a click flash, a pixel burst and a new sparkle sound.",
+} },
 { "37.74", {
 "New Update Log tab (this one), always the very last tab.",
 "Update checker: pick how often it checks (Settings > UPDATE CHECKER, 5 - 600 seconds, saved). Live status line and a Check For Update Now button. It now says 'could not reach GitHub' instead of 'up to date' when the check fails.",
@@ -21976,7 +22086,7 @@ TweenService:Create(tg, TweenInfo.new(2.2, Enum.EasingStyle.Linear, Enum.EasingD
 end
 end
 local finished = false
-local loadStart = os.clock() -- v37.54: the menu button appears 7.5s after this
+local loadStart = os.clock() -- v37.75: the menu button appears 12s after this
 local logL = Instance.new("TextLabel") -- v36: terminal style boot log, bottom left
 logL.AnchorPoint = Vector2.new(0, 1)
 logL.Position = UDim2.new(0, 64, 1, -28)
@@ -22005,13 +22115,13 @@ local stages = {
 { "Final touches...", 0.95, "[OK] hotkeys armed" },
 { "REBORN!", 1, "[OK] Heh Heh Menu REBORN V" .. HH_UPDATE.version .. " ready" },
 }
-local stageWaits = { 1.3, 1.3, 1.3, 1.0, 0.4 } -- v37.54: bar finishes at 6.4s; the "Go to Heh Heh Menu" button shows at 7.5s and the loader waits for the click
+local stageWaits = { 2.6, 2.6, 2.6, 2.2, 1.0 } -- v37.75: bar finishes at 11s; the "Go to Heh Heh Menu" button shows at 12s and the loader waits for the click
 for si, stage in ipairs(stages) do
 if not ls.Parent or unloaded then break end
 if MOB.scramble then MOB.scramble(status, stage[1]) else status.Text = stage[1] end
 if stage[3] then logLine(stage[3]) end
 pct.Text = math.floor(stage[2] * 100) .. "%"
-TweenService:Create(fill, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+TweenService:Create(fill, TweenInfo.new((stageWaits[si] or 1) * 0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 Size = UDim2.fromScale(stage[2], 1),
 }):Play()
 sfx("click", 0.8 + stage[2] * 0.8)
@@ -22065,8 +22175,8 @@ while not finished and ls.Parent and not unloaded do
 task.wait(0.05)
 end
 if not ls.Parent or unloaded then return end
-do -- v37.64: wait for 7.5s, then show the button and stay on the loading screen until it is clicked
-local waitLeft = 7.5 - (os.clock() - loadStart)
+do -- v37.75: wait for 12s, then show the button and stay on the loading screen until it is clicked
+local waitLeft = 12 - (os.clock() - loadStart)
 if waitLeft > 0 then task.wait(waitLeft) end
 if not ls.Parent or unloaded then return end
 if MOB.scramble then MOB.scramble(status, "READY - CLICK TO ENTER") else status.Text = "READY - CLICK TO ENTER" end
