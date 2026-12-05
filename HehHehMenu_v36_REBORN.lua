@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.79", -- << CHANGE THIS to the new version number (e.g. "37.79")
+version = "37.8", -- << CHANGE THIS to the new version number (e.g. "37.79")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -20480,14 +20480,14 @@ end
 end)
 end)()
 task.wait()
-;(function() -- v37.79: DAMAGE AURA, lives in the Extra Games tab
+;(function() -- v37.79: DAMAGE AURA, lives in the Extra Games tab (classic Roblox sword mechanics)
 pcall(function()
-local DA = { range = 20, dmg = 25, delay = 0.2, targets = 1, method = 1, token = 0, list = {}, scanAt = 0 }
+local DA = { range = 20, dmg = 25, delay = 0.25, targets = 1, method = 1, token = 0, list = {}, scanAt = 0, remotes = {}, remAt = 0, remTool = nil }
 local TARGET_NAMES = { "Players + NPCs", "NPCs only", "Players only" }
-local METHOD_NAMES = { "Tool swing + direct damage", "Tool swing only", "Direct damage only" }
+local METHOD_NAMES = { "Classic Sword (touch + lunge + remotes)", "Classic Sword (touch + lunge only)", "Direct damage (client only)" }
 local ftiD = getfenv().firetouchinterest
 addGameBanner(MOB.extraGP, "DAMAGE AURA")
-addLabel(MOB.extraGP, "Hits every living target inside Aura Range over and over. Tool swing: hold your weapon and the aura swings it and fires its touch on each target (needs firetouchinterest). Direct damage lowers the target's health on YOUR client, which only sticks on games that trust the client or on NPCs you own, so the server may still ignore it.")
+addLabel(MOB.extraGP, "Works like the classic Roblox Sword. That sword has no damage remote: the server damages whoever the Handle touches, and a second click within 0.2s is the lunge (30 damage instead of 10). The aura equips your sword, double-swings it, and fires the Handle's touch on every target in range (needs firetouchinterest). The first method also fires any RemoteEvent inside the sword (or in ReplicatedStorage named like Sword / Slash / Swing / Hit / Damage / Attack) with the target, which helps on custom swords, but each game expects its own arguments so it can miss. Direct damage only changes things on your client.")
 local function rescan()
 local out = {}
 local me = player.Character
@@ -20497,14 +20497,47 @@ local m = d.Parent
 if m and m ~= me and m:IsA("Model") then
 local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
 if root then
-local pl = Players:GetPlayerFromCharacter(m)
-table.insert(out, { hum = d, root = root, model = m, isPlayer = pl ~= nil, pl = pl })
+table.insert(out, { hum = d, root = root, model = m, isPlayer = Players:GetPlayerFromCharacter(m) ~= nil })
 end
 end
 end
 end
 DA.list = out
 DA.scanAt = os.clock()
+end
+local function collectRemotes(tool)
+local out = {}
+if tool then
+for _, d in ipairs(tool:GetDescendants()) do
+if d:IsA("RemoteEvent") then table.insert(out, d) end
+end
+end
+for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+if d:IsA("RemoteEvent") then
+local n = string.lower(d.Name)
+if string.find(n, "sword", 1, true) or string.find(n, "slash", 1, true) or string.find(n, "swing", 1, true)
+or string.find(n, "hit", 1, true) or string.find(n, "damage", 1, true) or string.find(n, "attack", 1, true) then
+table.insert(out, d)
+end
+end
+end
+DA.remotes = out
+DA.remTool = tool
+DA.remAt = os.clock()
+end
+local function findSword(char)
+local held = char:FindFirstChildOfClass("Tool")
+if held then return held end
+local bp = player:FindFirstChildOfClass("Backpack")
+if not bp then return nil end
+local pick
+for _, t in ipairs(bp:GetChildren()) do
+if t:IsA("Tool") and t:FindFirstChild("Handle") then
+if string.find(string.lower(t.Name), "sword", 1, true) then return t end
+pick = pick or t
+end
+end
+return pick
 end
 local tgtBtn, mthBtn
 tgtBtn = addAction(MOB.extraGP, "Aura Targets: " .. TARGET_NAMES[DA.targets] .. " (tap to change)", function()
@@ -20516,8 +20549,8 @@ DA.method = DA.method % #METHOD_NAMES + 1
 mthBtn.Text = "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap to change)"
 end)
 addStepper(MOB.extraGP, "Aura Range (studs)", 5, 300, 5, DA.range, function(v) DA.range = v end)
-addStepper(MOB.extraGP, "Damage Per Hit", 1, 100, 1, DA.dmg, function(v) DA.dmg = v end)
-addStepper(MOB.extraGP, "Hit Delay (sec)", 0.05, 1, 0.05, DA.delay, function(v) DA.delay = v end)
+addStepper(MOB.extraGP, "Direct Damage Per Hit", 1, 100, 1, DA.dmg, function(v) DA.dmg = v end)
+addStepper(MOB.extraGP, "Swing Delay (sec)", 0.1, 1, 0.05, DA.delay, function(v) DA.delay = v end)
 addToggle(MOB.extraGP, "Damage Aura", function()
 DA.token += 1
 local my = DA.token
@@ -20528,30 +20561,46 @@ local char = player.Character
 local hum = getHum()
 if r and char and hum and hum.Health > 0 then
 if os.clock() - DA.scanAt > 1.5 then pcall(rescan) end
-local tool = char:FindFirstChildOfClass("Tool")
-local handle = tool and (tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart"))
-local swung = false
+local hits = {}
 for _, t in ipairs(DA.list) do
-local okT = t.hum and t.hum.Parent and t.hum.Health > 0 and t.root and t.root.Parent
-if okT then
-local wantP = DA.targets ~= 2
-local wantN = DA.targets ~= 3
+if t.hum and t.hum.Parent and t.hum.Health > 0 and t.root and t.root.Parent then
 local isP = t.isPlayer
-if (isP and wantP) or (not isP and wantN) then
-if (t.root.Position - r.Position).Magnitude <= DA.range then
-if DA.method ~= 3 and handle and ftiD then
-swung = true
+if (isP and DA.targets ~= 2) or ((not isP) and DA.targets ~= 3) then
+if (t.root.Position - r.Position).Magnitude <= DA.range then table.insert(hits, t) end
+end
+end
+end
+if #hits > 0 then
+if DA.method == 3 then
+for _, t in ipairs(hits) do pcall(function() t.hum:TakeDamage(DA.dmg) end) end
+else
+local tool = findSword(char)
+if tool and tool.Parent ~= char then pcall(function() hum:EquipTool(tool) end) task.wait(0.1) tool = char:FindFirstChildOfClass("Tool") end
+local handle = tool and (tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart"))
+if tool and handle then
+if DA.method == 1 and (DA.remTool ~= tool or os.clock() - DA.remAt > 5) then pcall(collectRemotes, tool) end
+local function strike()
+for _, t in ipairs(hits) do
+if ftiD then
 pcall(ftiD, handle, t.root, 0)
 pcall(ftiD, handle, t.root, 1)
 end
-if DA.method ~= 2 then
-pcall(function() t.hum:TakeDamage(DA.dmg) end)
+if DA.method == 1 then
+for _, rem in ipairs(DA.remotes) do
+pcall(function() rem:FireServer(t.hum) end)
+pcall(function() rem:FireServer(t.root) end)
 end
 end
 end
 end
+pcall(function() tool:Activate() end) -- slash
+strike()
+task.wait(0.06)
+pcall(function() tool:Activate() end) -- second click inside 0.2s = lunge
+strike()
 end
-if swung and tool then pcall(function() tool:Activate() end) end
+end
+end
 end
 task.wait(DA.delay)
 end
