@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.93", -- << CHANGE THIS to the new version number (e.g. "37.94")
+version = "37.94", -- << CHANGE THIS to the new version number (e.g. "37.94")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -2730,12 +2730,18 @@ end
 end)
 end
 local setter = function(v) set(v) end
-if page == MOB.extraGP then -- v37.93: Overwrite Limits hook
+do -- v37.93: Overwrite Limits (Extra Games tab) + Unlimited (Settings tab) hook
+local isExtra = page == MOB.extraGP
+local lifted = false
 MOB.limHooks = MOB.limHooks or {}
-table.insert(MOB.limHooks, function(off)
+local function refresh()
+local off = MOB.limAll or (isExtra and MOB.limOff) or false
+if off == lifted then return end
+lifted = off
 if off then minV, maxV = -math.huge, math.huge else minV, maxV = min, max set(value) end
-end)
-if MOB.limOff then minV, maxV = -math.huge, math.huge end
+end
+table.insert(MOB.limHooks, refresh)
+refresh()
 end
 pmReg = MOB.PM.reg(page, "s", name, function() return value end, function(v) if type(v) == "number" then set(v) end end, default)
 if gsReg then GS.add(gsReg, function(v) if type(v) == "number" then set(v) end end) end
@@ -9222,6 +9228,39 @@ end)
 addAction(settingsP, "Reset Menu Position", function()
 main.Position = UDim2.fromScale(0.5, 0.5)
 end)
+do -- v37.93 UNLIMITED (Settings tab): enter the key, then every slider in the whole menu has no limit
+MOB.limHooks = MOB.limHooks or {}
+local KEY = "HHRC_CAUTION"
+local unlocked = false
+local ubtn
+local function uApply(on)
+MOB.limAll = on
+for _, h in ipairs(MOB.limHooks) do pcall(h) end
+ubtn.Text = "Unlimited Mods: " .. (on and "ON (no limits anywhere)" or (unlocked and "OFF" or "LOCKED (enter key below)"))
+if MOB.toast then MOB.toast(on and "CAUTION: every mod is unlimited now" or "Limits back to normal", on and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(255, 200, 120)) end
+end
+addHeader(settingsP, "UNLIMITED")
+addLabel(settingsP, "CAUTION: removes the limit on every slider in the whole menu (every mod, every tab). Type the key in the box and press Enter to turn it on. How to get key? In the discord at \"Extra Games Overwrite\". After that the button switches it on / off. Hold + or - and it speeds up. Turning it off puts everything back inside the normal limits. Crazy values can break mods, kick you or crash the game, so use it carefully.")
+ubtn = addAction(settingsP, "Unlimited Mods: LOCKED (enter key below)", function()
+if not unlocked then
+if MOB.toast then MOB.toast("Enter the key below. How to get key? In the discord at \"Extra Games Overwrite\".", Color3.fromRGB(255, 200, 120)) end
+return
+end
+uApply(not MOB.limAll)
+end)
+local ubox = makeBox(settingsP, "Enter key, then press Enter")
+ubox.FocusLost:Connect(function(enter)
+if not enter then return end
+if (ubox.Text:gsub("%s", "")) == KEY then
+unlocked = true
+ubox.Text = ""
+uApply(true)
+else
+ubox.Text = ""
+if MOB.toast then MOB.toast("Wrong key", Color3.fromRGB(255, 120, 120)) end
+end
+end)
+end
 addHeader(settingsP, "SCRIPT")
 addLabel(settingsP, "Shut Off Script turns every toggle off, undoes the changes the menu made, and removes the menu completely. To use it again, run the script again.")
 local function unload(keepGui) -- v36.43: keepGui = update lock: everything is shut off but the window stays up
@@ -21300,6 +21339,7 @@ local page = MOB.logP
 if not page then return end
 local LOG = {
 { "37.93", {
+"Settings tab: new UNLIMITED section. Enter the key and every slider in the whole menu (every mod, every tab) has no limit. Turning it off puts everything back inside the normal limits.",
 "Extra Games tab: new OVERWRITE LIMITS. Type the code in the box and press Enter, then Aura Range, Direct Damage, Swing Delay and Click Delay have no limit (holding + or - speeds up). The button turns it on / off, and turning it off puts everything back inside the normal limits.",
 } },
 { "37.82", {
