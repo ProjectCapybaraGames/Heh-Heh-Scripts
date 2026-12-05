@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.88", -- << CHANGE THIS to the new version number (e.g. "37.79")
+version = "37.79", -- << CHANGE THIS to the new version number (e.g. "37.79")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -1056,6 +1056,7 @@ local trollP = newTab("Troll")
 local animP = newTab("Anims")
 local execP = newTab("Exec")
 local gamesP = newTab("Games")
+MOB.extraGP = newTab("Extra Games") -- v37.79: more game tools (Damage Aura)
 local extraP = newTab("Extra")
 MOB.perfP = newTab("Performance") -- v37.64: third from the bottom (RAM, FPS, ping and more)
 MOB.profileP = newTab("Profile Manager") -- v36.32: second from the bottom
@@ -20479,6 +20480,87 @@ end
 end)
 end)()
 task.wait()
+;(function() -- v37.79: DAMAGE AURA, lives in the Extra Games tab
+pcall(function()
+local DA = { range = 20, dmg = 25, delay = 0.2, targets = 1, method = 1, token = 0, list = {}, scanAt = 0 }
+local TARGET_NAMES = { "Players + NPCs", "NPCs only", "Players only" }
+local METHOD_NAMES = { "Tool swing + direct damage", "Tool swing only", "Direct damage only" }
+local ftiD = getfenv().firetouchinterest
+addGameBanner(MOB.extraGP, "DAMAGE AURA")
+addLabel(MOB.extraGP, "Hits every living target inside Aura Range over and over. Tool swing: hold your weapon and the aura swings it and fires its touch on each target (needs firetouchinterest). Direct damage lowers the target's health on YOUR client, which only sticks on games that trust the client or on NPCs you own, so the server may still ignore it.")
+local function rescan()
+local out = {}
+local me = player.Character
+for _, d in ipairs(workspace:GetDescendants()) do
+if d:IsA("Humanoid") and d.Health > 0 then
+local m = d.Parent
+if m and m ~= me and m:IsA("Model") then
+local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+if root then
+local pl = Players:GetPlayerFromCharacter(m)
+table.insert(out, { hum = d, root = root, model = m, isPlayer = pl ~= nil, pl = pl })
+end
+end
+end
+end
+DA.list = out
+DA.scanAt = os.clock()
+end
+local tgtBtn, mthBtn
+tgtBtn = addAction(MOB.extraGP, "Aura Targets: " .. TARGET_NAMES[DA.targets] .. " (tap to change)", function()
+DA.targets = DA.targets % #TARGET_NAMES + 1
+tgtBtn.Text = "Aura Targets: " .. TARGET_NAMES[DA.targets] .. " (tap to change)"
+end)
+mthBtn = addAction(MOB.extraGP, "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap to change)", function()
+DA.method = DA.method % #METHOD_NAMES + 1
+mthBtn.Text = "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap to change)"
+end)
+addStepper(MOB.extraGP, "Aura Range (studs)", 5, 300, 5, DA.range, function(v) DA.range = v end)
+addStepper(MOB.extraGP, "Damage Per Hit", 1, 100, 1, DA.dmg, function(v) DA.dmg = v end)
+addStepper(MOB.extraGP, "Hit Delay (sec)", 0.05, 1, 0.05, DA.delay, function(v) DA.delay = v end)
+addToggle(MOB.extraGP, "Damage Aura", function()
+DA.token += 1
+local my = DA.token
+task.spawn(function()
+while DA.token == my and not unloaded do
+local r = getRoot()
+local char = player.Character
+local hum = getHum()
+if r and char and hum and hum.Health > 0 then
+if os.clock() - DA.scanAt > 1.5 then pcall(rescan) end
+local tool = char:FindFirstChildOfClass("Tool")
+local handle = tool and (tool:FindFirstChild("Handle") or tool:FindFirstChildWhichIsA("BasePart"))
+local swung = false
+for _, t in ipairs(DA.list) do
+local okT = t.hum and t.hum.Parent and t.hum.Health > 0 and t.root and t.root.Parent
+if okT then
+local wantP = DA.targets ~= 2
+local wantN = DA.targets ~= 3
+local isP = t.isPlayer
+if (isP and wantP) or (not isP and wantN) then
+if (t.root.Position - r.Position).Magnitude <= DA.range then
+if DA.method ~= 3 and handle and ftiD then
+swung = true
+pcall(ftiD, handle, t.root, 0)
+pcall(ftiD, handle, t.root, 1)
+end
+if DA.method ~= 2 then
+pcall(function() t.hum:TakeDamage(DA.dmg) end)
+end
+end
+end
+end
+end
+if swung and tool then pcall(function() tool:Activate() end) end
+end
+task.wait(DA.delay)
+end
+end)
+end, function()
+DA.token += 1
+end)
+end)
+end)()
 respawnConn = player.CharacterAdded:Connect(function()
 task.wait(0.6)
 if unloaded then return end
