@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.54", -- << CHANGE THIS to the new version number (e.g. "37.55")
+version = "37.64", -- << CHANGE THIS to the new version number (e.g. "37.65")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -1056,6 +1056,7 @@ local animP = newTab("Anims")
 local execP = newTab("Exec")
 local gamesP = newTab("Games")
 local extraP = newTab("Extra")
+MOB.perfP = newTab("Performance") -- v37.64: third from the bottom (RAM, FPS, ping and more)
 MOB.profileP = newTab("Profile Manager") -- v36.32: second from the bottom
 local settingsP = newTab("Settings")
 local THEMES = {
@@ -20502,6 +20503,462 @@ if l.Parent then l.Text = txt end
 end)
 end
 end
+;(function() -- v37.64 PERFORMANCE TAB: RAM, FPS, ping, memory breakdown, physics, network, HUD and a few tools
+local page = MOB.perfP
+if not page then return end
+local Stats = game:GetService("Stats")
+local function try(fn, d)
+local ok, v = pcall(fn)
+if ok and v ~= nil then return v end
+return d
+end
+local GREEN, YEL, RED = "#5CFF7A", "#FFD24A", "#FF5C5C"
+local GREENC, YELC, REDC = Color3.fromRGB(92, 255, 122), Color3.fromRGB(255, 210, 74), Color3.fromRGB(255, 92, 92)
+local function fcol(v) return (v >= 60 and GREEN) or (v >= 30 and YEL) or RED end
+local function pcol(v) return (v <= 80 and GREEN) or (v <= 150 and YEL) or RED end
+local function rcol(v) return (v < 1500 and GREEN) or (v < 3000 and YEL) or RED end
+local P = {
+dts = {}, n = 0, cap = 600, acc = 0, frames = 0,
+fps = 0, avg = 0, low1 = 0, minFps = math.huge, maxFps = 0,
+ping = 0, pingMin = math.huge, pingMax = 0, pingSum = 0, pingCnt = 0, jitter = 0,
+ram = 0, ramPeak = 0, heap0 = collectgarbage("count"),
+fpsH = {}, pingH = {}, ramH = {}, t0 = os.clock(), http = "not tested yet", memText = nil,
+}
+local function push(h, v)
+h[#h + 1] = v
+if #h > 60 then table.remove(h, 1) end
+end
+local function maxOf(h)
+local m = 0
+for _, v in ipairs(h) do if v > m then m = v end end
+return m
+end
+local function num(v, f) return type(v) == "number" and string.format(f, v) or "N/A" end
+local function clock(sec)
+sec = math.floor(sec)
+return string.format("%d:%02d:%02d", math.floor(sec / 3600), math.floor(sec % 3600 / 60), sec % 60)
+end
+local rc = RunService.RenderStepped:Connect(function(dt)
+if dt <= 0 then return end
+P.dts[(P.n % P.cap) + 1] = dt
+P.n += 1
+P.acc += dt
+P.frames += 1
+end)
+table.insert(shutdownHooks, function() rc:Disconnect() end)
+
+local function sample()
+local acc, fr = P.acc, P.frames
+P.acc, P.frames = 0, 0
+if acc > 0 then
+P.fps = fr / acc
+if P.n > 90 then
+P.minFps = math.min(P.minFps, P.fps)
+P.maxFps = math.max(P.maxFps, P.fps)
+end
+push(P.fpsH, P.fps)
+end
+local cnt = math.min(P.n, P.cap)
+if cnt >= 30 then
+local c, tot = {}, 0
+for i = 1, cnt do
+c[i] = P.dts[i]
+tot += P.dts[i]
+end
+table.sort(c, function(a, b) return a > b end)
+local k = math.max(1, math.floor(cnt * 0.01))
+local sm = 0
+for i = 1, k do sm += c[i] end
+P.low1 = k / sm
+P.avg = cnt / tot
+end
+local ping = try(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end, 0)
+if type(ping) ~= "number" or ping <= 0 then ping = try(function() return player:GetNetworkPing() * 1000 end, 0) end
+if type(ping) == "number" and ping > 0 then
+if P.ping > 0 then P.jitter = P.jitter * 0.8 + math.abs(ping - P.ping) * 0.2 end
+P.ping = ping
+P.pingMin = math.min(P.pingMin, ping)
+P.pingMax = math.max(P.pingMax, ping)
+P.pingSum += ping
+P.pingCnt += 1
+push(P.pingH, ping)
+end
+local ram = try(function() return Stats:GetTotalMemoryUsageMb() end, 0)
+if type(ram) == "number" and ram > 0 then
+P.ram = ram
+P.ramPeak = math.max(P.ramPeak, ram)
+push(P.ramH, ram)
+end
+end
+
+local function breakdown()
+local list = {}
+for _, tag in ipairs(Enum.DeveloperMemoryTag:GetEnumItems()) do
+local mb = try(function() return Stats:GetMemoryUsageMbForTag(tag) end, 0)
+if type(mb) == "number" and mb >= 1 then list[#list + 1] = { tag.Name, mb } end
+end
+table.sort(list, function(a, b) return a[2] > b[2] end)
+local lines = {}
+for i = 1, math.min(8, #list) do lines[i] = string.format("%s: %.0f MB", list[i][1], list[i][2]) end
+P.memText = #lines > 0 and table.concat(lines, "\n") or "No breakdown available in this game"
+end
+
+local function sysText()
+local inst = try(function() return Stats.InstanceCount end, nil)
+local prim = try(function() return Stats.PrimitivesCount end, nil)
+local mov = try(function() return Stats.MovingPrimitivesCount end, nil)
+local con = try(function() return Stats.ContactsCount end, nil)
+local hb = try(function() return Stats.HeartbeatTimeMs end, nil)
+local ph = try(function() return Stats.PhysicsStepTimeMs end, nil)
+local pfps = try(function() return workspace:GetRealPhysicsFPS() end, nil)
+local rx = try(function() return Stats.DataReceiveKbps end, nil)
+local tx = try(function() return Stats.DataSendKbps end, nil)
+local up = try(function() return workspace.DistributedGameTime end, 0)
+local q = try(function() return (string.gsub(tostring(settings().Rendering.QualityLevel), "Enum.QualityLevel.", "")) end, "?")
+return string.format(
+"Instances: %s  |  Parts: %s  |  Moving: %s  |  Contacts: %s\nHeartbeat: %s ms  |  Physics step: %s ms  |  Physics FPS: %s\nNetwork IN: %s KB/s  |  OUT: %s KB/s\nPlayers: %d  |  Server uptime: %s  |  Session: %s\nGraphics quality: %s  |  Shadows: %s",
+num(inst, "%.0f"), num(prim, "%.0f"), num(mov, "%.0f"), num(con, "%.0f"),
+num(hb, "%.1f"), num(ph, "%.2f"), num(pfps, "%.0f"),
+num(rx, "%.0f"), num(tx, "%.0f"),
+#Players:GetPlayers(), clock(up), clock(os.clock() - P.t0),
+q, Lighting.GlobalShadows and "on" or "off")
+end
+
+local function fmtAll(rich)
+local function C(txt, hex)
+if rich then return '<font color="' .. hex .. '">' .. txt .. "</font>" end
+return txt
+end
+local out = {}
+out.fps = string.format("FPS: %s  (%.1f ms per frame)\nAverage %.0f  |  1%% low %.0f  |  Min %s  |  Max %.0f",
+C(string.format("%.0f", P.fps), fcol(P.fps)), P.fps > 0 and 1000 / P.fps or 0, P.avg, P.low1,
+P.minFps == math.huge and "-" or string.format("%.0f", P.minFps), P.maxFps)
+local q = (P.ping <= 0 and "N/A") or (P.ping <= 60 and "Excellent") or (P.ping <= 100 and "Good") or (P.ping <= 160 and "Okay") or (P.ping <= 250 and "Poor") or "Bad"
+local pavg = P.pingCnt > 0 and P.pingSum / P.pingCnt or 0
+out.ping = string.format("PING (you to the server): %s ms  [%s]\nAverage %.0f  |  Min %s  |  Max %.0f  |  Jitter %.1f ms",
+C(string.format("%.0f", P.ping), pcol(P.ping)), q, pavg,
+P.pingMin == math.huge and "-" or string.format("%.0f", P.pingMin), P.pingMax, P.jitter)
+out.http = "Internet latency test (HTTP): " .. P.http
+local heap = collectgarbage("count")
+out.ram = string.format("RAM (Roblox client): %s MB  (%.2f GB)\nPeak %.0f MB  |  Script heap %.1f MB (%+.1f MB since start)",
+C(string.format("%.0f", P.ram), rcol(P.ram)), P.ram / 1024, P.ramPeak, heap / 1024, (heap - P.heap0) / 1024)
+return out
+end
+
+-- ---------- page layout
+local function mkGraph(title)
+local f = Instance.new("Frame")
+f.Size = UDim2.new(1, -12, 0, 64)
+f.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+f.BorderSizePixel = 0
+f.ClipsDescendants = true
+f.Parent = page
+block(f, 2)
+local N = 60
+local bars = {}
+for i = 1, N do
+local b = Instance.new("Frame")
+b.AnchorPoint = Vector2.new(0, 1)
+b.Position = UDim2.new((i - 1) / N, 0, 1, 0)
+b.Size = UDim2.new(1 / N, -1, 0, 0)
+b.BackgroundColor3 = ACCENT
+b.BorderSizePixel = 0
+b.Visible = false
+b.Parent = f
+bars[i] = b
+end
+local cap = Instance.new("TextLabel")
+cap.BackgroundTransparency = 1
+cap.Position = UDim2.fromOffset(4, 1)
+cap.Size = UDim2.new(1, -8, 0, 14)
+cap.Font = FONT
+cap.TextSize = 11
+cap.TextXAlignment = Enum.TextXAlignment.Left
+cap.TextColor3 = Color3.fromRGB(170, 170, 185)
+cap.Text = title
+cap.ZIndex = 3
+cap.Parent = f
+return { f = f, bars = bars, N = N, cap = cap, title = title }
+end
+local function drawGraph(g, hist, scaleMax, colorOf)
+local n = #hist
+for i = 1, g.N do
+local v = hist[n - g.N + i]
+local b = g.bars[i]
+if v then
+b.Size = UDim2.new(1 / g.N, -1, math.clamp(v / scaleMax, 0.03, 1), 0)
+b.BackgroundColor3 = colorOf(v)
+b.Visible = true
+else
+b.Visible = false
+end
+end
+g.cap.Text = string.format("%s   (scale 0 - %.0f)", g.title, scaleMax)
+end
+local function richLabel(text)
+local l = addLabel(page, text)
+l.RichText = true
+return l
+end
+local L, G = {}, {}
+addHeader(page, "PERFORMANCE MONITOR")
+L.fps = richLabel("FPS: ...")
+G.fps = mkGraph("FPS, last 30 seconds")
+L.ping = richLabel("PING: ...")
+G.ping = mkGraph("PING (ms), last 30 seconds")
+L.http = richLabel("Internet latency test (HTTP): not tested yet")
+L.ram = richLabel("RAM: ...")
+G.ram = mkGraph("RAM (MB), last 30 seconds")
+addHeader(page, "MEMORY BREAKDOWN (TOP 8)")
+L.mem = addLabel(page, "Collecting...")
+addHeader(page, "SYSTEM")
+L.sys = addLabel(page, "Collecting...")
+
+local function render()
+local t = fmtAll(true)
+L.fps.Text = t.fps
+L.ping.Text = t.ping
+L.http.Text = t.http
+L.ram.Text = t.ram
+L.mem.Text = P.memText or "Collecting..."
+L.sys.Text = sysText()
+drawGraph(G.fps, P.fpsH, math.max(60, math.ceil(maxOf(P.fpsH) / 10) * 10), function(v) return (v >= 60 and GREENC) or (v >= 30 and YELC) or REDC end)
+drawGraph(G.ping, P.pingH, math.max(100, math.ceil(maxOf(P.pingH) / 10) * 10), function(v) return (v <= 80 and GREENC) or (v <= 150 and YELC) or REDC end)
+drawGraph(G.ram, P.ramH, math.max(500, math.ceil(maxOf(P.ramH) * 1.05 / 10) * 10), function() return ACCENT end)
+end
+
+-- ---------- on-screen HUD
+local H = { on = false, conns = {} }
+local function hudRender()
+if not (H.lbl and H.lbl.Parent) then return end
+H.lbl.Text = string.format('FPS <font color="%s">%.0f</font>  |  PING <font color="%s">%.0f</font>ms  |  RAM <font color="%s">%.0f</font>MB',
+fcol(P.fps), P.fps, pcol(P.ping), P.ping, rcol(P.ram), P.ram)
+end
+local function hudOff()
+H.on = false
+for _, c in ipairs(H.conns) do pcall(function() c:Disconnect() end) end
+H.conns = {}
+if H.gui then pcall(function() H.gui:Destroy() end) end
+H.gui, H.lbl = nil, nil
+end
+local function hudOn()
+H.on = true
+if H.gui and H.gui.Parent then return end
+local g = Instance.new("ScreenGui")
+g.Name = "HH_PerfHUD"
+g.ResetOnSpawn = false
+g.IgnoreGuiInset = true
+g.DisplayOrder = 900
+g.Parent = MOB.guiRoot()
+pcall(MOB.square, g)
+local f = Instance.new("Frame")
+f.AnchorPoint = Vector2.new(0.5, 0)
+f.Position = UDim2.new(0.5, 0, 0, 8)
+f.Size = UDim2.fromOffset(300, 26)
+f.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
+f.BackgroundTransparency = 0.15
+f.BorderSizePixel = 0
+f.Active = true
+f.Parent = g
+block(f, 2, ACCENT)
+local l = Instance.new("TextLabel")
+l.Size = UDim2.fromScale(1, 1)
+l.BackgroundTransparency = 1
+l.Font = FONT
+l.TextSize = 14
+l.RichText = true
+l.TextColor3 = WHITE
+l.Text = "..."
+l.Parent = f
+H.gui, H.lbl = g, l
+local dragging, dragStart, startPos = false, nil, nil
+f.InputBegan:Connect(function(i)
+if i.UserInputType == Enum.UserInputType.MouseButton1 then
+dragging, dragStart, startPos = true, i.Position, f.Position
+end
+end)
+H.conns[#H.conns + 1] = UIS.InputChanged:Connect(function(i)
+if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
+local d = i.Position - dragStart
+f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+end
+end)
+H.conns[#H.conns + 1] = UIS.InputEnded:Connect(function(i)
+if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+hudRender()
+end
+table.insert(shutdownHooks, hudOff)
+
+-- ---------- FPS boost (everything it changes is restored when you turn it off)
+local B = { saved = nil, tok = 0 }
+local function boostOn()
+if B.saved then return end
+B.tok += 1
+local tok = B.tok
+local sv = {
+q = try(function() return settings().Rendering.QualityLevel end, nil),
+gs = Lighting.GlobalShadows,
+dec = try(function() return workspace.Terrain.Decoration end, nil),
+list = {},
+}
+B.saved = sv
+pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+pcall(function() Lighting.GlobalShadows = false end)
+pcall(function() workspace.Terrain.Decoration = false end)
+local function kill(d)
+if d:IsA("PostEffect") or d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Fire") or d:IsA("Smoke") or d:IsA("Sparkles") then
+if d.Enabled then
+sv.list[#sv.list + 1] = d
+d.Enabled = false
+end
+end
+end
+task.spawn(function()
+local n = 0
+for _, root in ipairs({ Lighting, workspace }) do
+for _, d in ipairs(root:GetDescendants()) do
+if tok ~= B.tok or B.saved ~= sv then return end
+pcall(kill, d)
+n += 1
+if n % 2500 == 0 then task.wait() end
+end
+end
+end)
+end
+local function boostOff()
+local sv = B.saved
+if not sv then return end
+B.saved = nil
+B.tok += 1
+if sv.q then pcall(function() settings().Rendering.QualityLevel = sv.q end) end
+pcall(function() Lighting.GlobalShadows = sv.gs end)
+if sv.dec ~= nil then pcall(function() workspace.Terrain.Decoration = sv.dec end) end
+for _, d in ipairs(sv.list) do
+pcall(function() if d.Parent then d.Enabled = true end end)
+end
+end
+
+-- ---------- tools
+local function toast(text, bad)
+if MOB.toast then MOB.toast(text, bad and Color3.fromRGB(255, 120, 120) or nil) end
+end
+local function report()
+local t = fmtAll(false)
+return table.concat({
+"HEH HEH MENU PERFORMANCE REPORT (V" .. HH_UPDATE.version .. ")",
+"PlaceId: " .. tostring(game.PlaceId),
+t.fps, t.ping, t.http, t.ram,
+"Memory breakdown:\n" .. (P.memText or "-"),
+sysText(),
+}, "\n\n")
+end
+addHeader(page, "TOOLS")
+addToggle(page, "Performance HUD (FPS / ping / RAM on screen, drag it)", hudOn, hudOff)
+addToggle(page, "FPS Boost (lower graphics, no particles / effects)", boostOn, boostOff)
+local function dropdown(title, options, default, onPick) -- same look as the game tabs' dropdowns (theirs is not in scope here)
+local cur, open, optBtns, mainB = default, false, {}, nil
+local function label() mainB.Text = title .. ": " .. cur .. "   (tap to change)" end
+mainB = addAction(page, title, function()
+open = not open
+for _, b in ipairs(optBtns) do b.Visible = open end
+end)
+label()
+for _, o in ipairs(options) do
+local b = addAction(page, "      " .. o, function()
+cur = o
+label()
+open = false
+for _, x in ipairs(optBtns) do x.Visible = false end
+onPick(o)
+end)
+b.Visible = false
+optBtns[#optBtns + 1] = b
+end
+end
+dropdown("FPS Cap", { "30", "60", "90", "120", "144", "165", "240", "Unlimited" }, "Not changed", function(o)
+local f = getfenv().setfpscap
+if not f then
+toast("Your executor has no setfpscap", true)
+return
+end
+local v = (o == "Unlimited") and 0 or tonumber(o)
+if pcall(f, v) then toast("FPS cap: " .. o) else toast("FPS cap failed", true) end
+end)
+addAction(page, "Run Internet Latency Test (HTTP)", function()
+if P.testing then return end
+P.testing = true
+task.spawn(function()
+local env = getfenv()
+local req = env.request or env.http_request or (env.syn and env.syn.request) or (env.http and env.http.request)
+local res = {}
+for _ = 1, 4 do
+local t0 = os.clock()
+local ok
+if req then
+ok = pcall(req, { Url = "https://www.roblox.com/robots.txt", Method = "GET" })
+else
+ok = pcall(function() return game:HttpGet("https://www.roblox.com/robots.txt") end)
+end
+if ok then res[#res + 1] = (os.clock() - t0) * 1000 end
+task.wait(0.2)
+end
+if #res > 0 then
+local sm, mn, mx = 0, math.huge, 0
+for _, v in ipairs(res) do
+sm += v
+mn = math.min(mn, v)
+mx = math.max(mx, v)
+end
+P.http = string.format("avg %.0f ms  |  min %.0f  |  max %.0f  (%d requests)", sm / #res, mn, mx, #res)
+else
+P.http = "failed (your executor blocked the request)"
+end
+P.testing = false
+toast("Latency test: " .. P.http)
+pcall(render)
+end)
+end)
+addAction(page, "Free Script Memory (garbage collect)", function()
+local before = collectgarbage("count")
+local ok = pcall(collectgarbage, "collect")
+local after = collectgarbage("count")
+if ok then
+toast(string.format("Script memory %.1f MB -> %.1f MB", before / 1024, after / 1024))
+else
+toast("Garbage collect is blocked here", true)
+end
+end)
+addAction(page, "Copy Performance Report", function()
+local env = getfenv()
+local f = env.setclipboard or env.toclipboard or (env.Clipboard and env.Clipboard.set)
+if f and pcall(f, report()) then toast("Performance report copied") else toast("No clipboard function in your executor", true) end
+end)
+addAction(page, "Reset Min / Max / Averages", function()
+P.minFps, P.maxFps = math.huge, 0
+P.pingMin, P.pingMax, P.pingSum, P.pingCnt, P.jitter = math.huge, 0, 0, 0, 0
+P.ramPeak = P.ram
+toast("Performance stats reset")
+end)
+
+pcall(sample)
+pcall(breakdown)
+pcall(render)
+task.spawn(function()
+local k = 0
+while not unloaded do
+task.wait(0.5)
+k += 1
+pcall(sample)
+local viewing = main.Visible and page.Visible
+if viewing then
+if k % 4 == 1 then pcall(breakdown) end
+pcall(render)
+end
+if H.on then pcall(hudRender) end
+end
+end)
+end)()
 ;(function()
 local TweenService = game:GetService("TweenService")
 local rng = Random.new()
@@ -20531,10 +20988,19 @@ loadMusic.Looped = true
 loadMusic.Volume = 0.6
 loadMusic.Parent = SoundService
 pcall(function() loadMusic:Play() end)
+MOB.loadSound = loadMusic -- v37.64: the loader's equalizer reads its loudness
 function MOB.stopLoadMusic()
 local m = loadMusic
 loadMusic = nil
+MOB.loadSound = nil
 if m then pcall(function() m:Stop() m:Destroy() end) end
+end
+function MOB.fadeLoadMusic(dur) -- v37.64: fade the loop out instead of cutting it
+local m = loadMusic
+if not m then return end
+dur = dur or 1.5
+pcall(function() TweenService:Create(m, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Volume = 0 }):Play() end)
+task.delay(dur + 0.1, function() if loadMusic == m then MOB.stopLoadMusic() end end)
 end
 ls.Destroying:Connect(MOB.stopLoadMusic) -- the loading screen is gone for any reason (exit, unload, kick)
 table.insert(shutdownHooks, MOB.stopLoadMusic)
@@ -20927,6 +21393,7 @@ local tips = {
 "Tip: Extra has themes and a picture background",
 "Tip: Theme Studio makes custom colours, fonts and scanlines",
 "Tip: RightShift opens and closes the menu",
+"Tip: the Performance tab shows your FPS, ping and RAM",
 }
 task.spawn(function()
 local i = 0
@@ -21176,6 +21643,201 @@ end
 holder.Position = p0
 end)
 end
+do -- v37.64 EXTRA LOADER VFX (same blocky style): music equalizer, neon floor grid, sonar squares, beat flash, cursor trail, title shimmer
+local vconns = {}
+ls.Destroying:Connect(function()
+for _, c in ipairs(vconns) do pcall(function() c:Disconnect() end) end
+end)
+function MOB.loadSparks(x, y, n, spread) -- pixel burst (also used by the menu button)
+for _ = 1, n do
+if not bgf.Parent then return end
+local sz = rng:NextInteger(3, 7)
+local sp = Instance.new("Frame")
+sp.AnchorPoint = Vector2.new(0.5, 0.5)
+sp.Size = UDim2.fromOffset(sz, sz)
+sp.BackgroundColor3 = (rng:NextNumber() < 0.4) and WHITE or accent
+sp.BorderSizePixel = 0
+sp.ZIndex = 36
+sp.Position = UDim2.fromOffset(x, y)
+sp.Parent = bgf
+local a = rng:NextNumber(0, math.pi * 2)
+local d = rng:NextNumber(0.4, 1) * spread
+TweenService:Create(sp, TweenInfo.new(rng:NextNumber(0.4, 0.8), Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+Position = UDim2.fromOffset(x + math.cos(a) * d, y + math.sin(a) * d),
+BackgroundTransparency = 1,
+}):Play()
+Debris:AddItem(sp, 0.9)
+end
+end
+local function sonar(big) -- square rings that grow out from behind the logo
+local f = Instance.new("Frame")
+f.AnchorPoint = Vector2.new(0.5, 0.5)
+f.Position = UDim2.fromScale(0.5, 0.4)
+f.Size = UDim2.fromOffset(60, 60)
+f.BackgroundTransparency = 1
+f.BorderSizePixel = 0
+f.ZIndex = 0
+f.Parent = bgf
+local st = Instance.new("UIStroke")
+st.LineJoinMode = Enum.LineJoinMode.Miter
+st.Thickness = big and 4 or 2
+st.Color = big and WHITE or accent
+st.Transparency = big and 0.35 or 0.55
+st.Parent = f
+local e = big and 1300 or 900
+TweenService:Create(f, TweenInfo.new(big and 1.1 or 1.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(e, e) }):Play()
+TweenService:Create(st, TweenInfo.new(big and 1.1 or 1.8), { Transparency = 1 }):Play()
+Debris:AddItem(f, 2)
+end
+local flash = Instance.new("Frame") -- tiny accent flash on every beat
+flash.Size = UDim2.fromScale(1, 1)
+flash.BackgroundColor3 = accent
+flash.BackgroundTransparency = 1
+flash.BorderSizePixel = 0
+flash.Active = false
+flash.ZIndex = 28
+flash.Parent = bgf
+local function beat()
+flash.BackgroundTransparency = 0.9
+TweenService:Create(flash, TweenInfo.new(0.28), { BackgroundTransparency = 1 }):Play()
+sonar(true)
+end
+local hl = {} -- neon floor: horizontal lines rush toward you, vertical lines fan out from the horizon
+for i = 1, 12 do
+local g = Instance.new("Frame")
+g.AnchorPoint = Vector2.new(0, 0.5)
+g.Size = UDim2.new(1, 0, 0, 2)
+g.BackgroundColor3 = accent
+g.BackgroundTransparency = 0.85
+g.BorderSizePixel = 0
+g.ZIndex = 0
+g.Parent = bgf
+hl[i] = g
+end
+local vl = {}
+for k = -4, 4 do
+local g = Instance.new("Frame")
+g.AnchorPoint = Vector2.new(0.5, 0.5)
+g.Size = UDim2.fromOffset(2, 10)
+g.BackgroundColor3 = accent
+g.BackgroundTransparency = 0.88
+g.BorderSizePixel = 0
+g.ZIndex = 0
+g.Parent = bgf
+vl[#vl + 1] = { f = g, k = k }
+end
+local BARS = 44 -- music equalizer along the bottom (mirrored, dimmer, along the top)
+local eqB, eqT = {}, {}
+for i = 1, BARS do
+local col = (i % 6 == 0) and WHITE or accent
+local b = Instance.new("Frame")
+b.AnchorPoint = Vector2.new(0, 1)
+b.Position = UDim2.new((i - 1) / BARS, 0, 1, -6)
+b.Size = UDim2.new(1 / BARS, -2, 0, 4)
+b.BackgroundColor3 = col
+b.BackgroundTransparency = 0.6
+b.BorderSizePixel = 0
+b.ZIndex = 0
+b.Parent = bgf
+local tp = Instance.new("Frame")
+tp.AnchorPoint = Vector2.new(0, 0)
+tp.Position = UDim2.new((i - 1) / BARS, 0, 0, 6)
+tp.Size = UDim2.new(1 / BARS, -2, 0, 4)
+tp.BackgroundColor3 = col
+tp.BackgroundTransparency = 0.82
+tp.BorderSizePixel = 0
+tp.ZIndex = 0
+tp.Parent = bgf
+local o = { v = 0, ph = rng:NextNumber(0, 6.28), sp = rng:NextNumber(2, 5) }
+eqB[i], eqT[i] = b, tp
+eqB[-i] = o
+end
+local t, lvl, lastLoud, cd, trailAcc, lastM = 0, 0.3, 0, 0, 0, Vector2.zero
+vconns[#vconns + 1] = RunService.RenderStepped:Connect(function(dt)
+t += dt
+cd -= dt
+local abs = bgf.AbsoluteSize
+local W, H = abs.X, abs.Y
+local loud = 0
+local m = MOB.loadSound
+if m and m.Parent then loud = m.PlaybackLoudness end
+local target = (loud > 2) and math.clamp(loud / 420, 0, 1) or (0.3 + 0.12 * math.sin(t * 3.1))
+lvl += (target - lvl) * math.min(1, dt * 12)
+if loud > 220 and loud - lastLoud > 70 and cd <= 0 then
+cd = 0.3
+beat()
+end
+lastLoud = loud
+for i = 1, BARS do
+local o = eqB[-i]
+local wave = 0.5 + 0.5 * math.sin(t * o.sp + o.ph)
+local goal = math.clamp(0.06 + lvl * (0.3 + 0.7 * wave), 0.03, 1)
+o.v += (goal - o.v) * math.min(1, dt * 14)
+local h = math.max(3, math.floor(H * 0.2 * o.v))
+eqB[i].Size = UDim2.new(1 / BARS, -2, 0, h)
+eqT[i].Size = UDim2.new(1 / BARS, -2, 0, math.floor(h * 0.6))
+end
+for i, g in ipairs(hl) do
+local p = (i / 12 + t * 0.1) % 1
+g.Position = UDim2.fromScale(0, 0.62 + 0.38 * p * p)
+g.Size = UDim2.new(1, 0, 0, 1 + math.floor(p * 3))
+g.BackgroundTransparency = 0.93 - 0.2 * p
+end
+local sway = math.sin(t * 0.6) * 0.03 * W
+for _, v in ipairs(vl) do
+local dx = v.k * 0.2 * W + sway * v.k * 0.25
+local dy = 0.38 * H
+local len = math.sqrt(dx * dx + dy * dy)
+v.f.Position = UDim2.new(0.5, dx / 2, 0.62, dy / 2)
+v.f.Size = UDim2.fromOffset(2, len)
+v.f.Rotation = -math.deg(math.atan2(dx, dy))
+end
+trailAcc += dt
+if trailAcc > 0.02 then
+trailAcc = 0
+local mp = UIS:GetMouseLocation()
+if (mp - lastM).Magnitude > 4 then
+lastM = mp
+local sz = rng:NextInteger(3, 7)
+local sp = Instance.new("Frame")
+sp.AnchorPoint = Vector2.new(0.5, 0.5)
+sp.Size = UDim2.fromOffset(sz, sz)
+sp.BackgroundColor3 = (rng:NextNumber() < 0.35) and WHITE or accent
+sp.BorderSizePixel = 0
+sp.ZIndex = 36
+sp.Position = UDim2.fromOffset(mp.X, mp.Y)
+sp.Parent = bgf
+TweenService:Create(sp, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+Position = UDim2.fromOffset(mp.X + rng:NextInteger(-10, 10), mp.Y + rng:NextInteger(6, 26)),
+BackgroundTransparency = 1,
+}):Play()
+Debris:AddItem(sp, 0.6)
+end
+end
+end)
+task.spawn(function() -- steady sonar even when the music is quiet
+task.wait(1)
+while ls.Parent and not unloaded do
+sonar(false)
+task.wait(1.4)
+end
+end)
+for _, sc in ipairs({ sc1, sc2 }) do -- a white band sweeps across the two "Heh" words
+local lb = sc.Parent
+lb.TextColor3 = WHITE
+local tg = Instance.new("UIGradient")
+tg.Color = ColorSequence.new({
+ColorSequenceKeypoint.new(0, accent),
+ColorSequenceKeypoint.new(0.45, accent),
+ColorSequenceKeypoint.new(0.5, WHITE),
+ColorSequenceKeypoint.new(0.55, accent),
+ColorSequenceKeypoint.new(1, accent),
+})
+tg.Offset = Vector2.new(-1, 0)
+tg.Parent = lb
+TweenService:Create(tg, TweenInfo.new(2.2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, false, 0.8), { Offset = Vector2.new(1, 0) }):Play()
+end
+end
 local finished = false
 local loadStart = os.clock() -- v37.54: the menu button appears 7.5s after this
 local logL = Instance.new("TextLabel") -- v36: terminal style boot log, bottom left
@@ -21266,10 +21928,13 @@ while not finished and ls.Parent and not unloaded do
 task.wait(0.05)
 end
 if not ls.Parent or unloaded then return end
-do -- v37.54: wait for 7.5s, then show the button and stay on the loading screen until it is clicked
+do -- v37.64: wait for 7.5s, then show the button and stay on the loading screen until it is clicked
 local waitLeft = 7.5 - (os.clock() - loadStart)
 if waitLeft > 0 then task.wait(waitLeft) end
 if not ls.Parent or unloaded then return end
+if MOB.scramble then MOB.scramble(status, "READY - CLICK TO ENTER") else status.Text = "READY - CLICK TO ENTER" end
+pct.Text = "100%"
+TweenService:Create(fill, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundColor3 = WHITE }):Play()
 local goBtn = Instance.new("TextButton")
 goBtn.Name = "HH_GoToMenu"
 goBtn.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -21282,27 +21947,89 @@ goBtn.Font = FONT
 goBtn.TextSize = 18
 goBtn.TextColor3 = BLACK
 goBtn.Text = "Go to Heh Heh Menu"
+goBtn.ClipsDescendants = true
 goBtn.ZIndex = 40
 goBtn.Parent = bgf
-block(goBtn, 2)
+local gbStroke = block(goBtn, 3)
+TweenService:Create(gbStroke, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Color = WHITE, Thickness = 5 }):Play()
+local shine = Instance.new("Frame") -- white band sweeping across the button
+shine.Size = UDim2.new(0.3, 0, 1, 0)
+shine.Position = UDim2.fromScale(-0.4, 0)
+shine.BackgroundColor3 = WHITE
+shine.BackgroundTransparency = 0.55
+shine.BorderSizePixel = 0
+shine.ZIndex = 41
+shine.Parent = goBtn
+TweenService:Create(shine, TweenInfo.new(1.1, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, false, 0.6), { Position = UDim2.fromScale(1.2, 0) }):Play()
 local gbScale = Instance.new("UIScale")
 gbScale.Scale = 0.6
 gbScale.Parent = goBtn
 TweenService:Create(gbScale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+local arrows = {} -- >> and << bobbing toward the button
+for _, side in ipairs({ -1, 1 }) do
+local ar = Instance.new("TextLabel")
+ar.AnchorPoint = Vector2.new(0.5, 0.5)
+ar.Position = UDim2.new(0.5, side * 182, 0.72, 78)
+ar.Size = UDim2.fromOffset(50, 30)
+ar.BackgroundTransparency = 1
+ar.Font = FONT
+ar.TextSize = 26
+ar.TextColor3 = accent
+ar.Text = side == -1 and ">>" or "<<"
+ar.ZIndex = 40
+ar.Parent = bgf
+local ast = Instance.new("UIStroke")
+ast.LineJoinMode = Enum.LineJoinMode.Miter
+ast.Thickness = 2
+ast.Color = BLACK
+ast.Parent = ar
+TweenService:Create(ar, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut, -1, true), { Position = UDim2.new(0.5, side * 168, 0.72, 78) }):Play()
+arrows[#arrows + 1] = ar
+end
 sfx("pop", 1.4)
+sfx("ready", 1.5)
+if MOB.loadSparks then
+local bp, bs = goBtn.AbsolutePosition, goBtn.AbsoluteSize
+MOB.loadSparks(bp.X + bs.X / 2, bp.Y + bs.Y / 2, 22, 140)
+end
+task.spawn(function() -- sparks keep flying off the button while it waits
+while goBtn.Parent and ls.Parent and not unloaded do
+local bp, bs = goBtn.AbsolutePosition, goBtn.AbsoluteSize
+if MOB.loadSparks then
+MOB.loadSparks(bp.X + rng:NextNumber(0, bs.X), bp.Y + (rng:NextInteger(0, 1) == 0 and 0 or bs.Y), 1, 26)
+end
+task.wait(0.07)
+end
+end)
 local clicked = false
 goBtn.MouseEnter:Connect(function()
+sfx("hover")
 TweenService:Create(goBtn, TweenInfo.new(0.12), { BackgroundColor3 = accent:Lerp(WHITE, 0.3) }):Play()
+TweenService:Create(gbScale, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1.06 }):Play()
 end)
 goBtn.MouseLeave:Connect(function()
 TweenService:Create(goBtn, TweenInfo.new(0.15), { BackgroundColor3 = accent }):Play()
+TweenService:Create(gbScale, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end)
+goBtn.MouseButton1Down:Connect(function()
+TweenService:Create(gbScale, TweenInfo.new(0.07), { Scale = 0.94 }):Play()
 end)
 goBtn.MouseButton1Click:Connect(function() clicked = true end)
+local kc = UIS.InputBegan:Connect(function(i, gp) -- Enter works too
+if not gp and (i.KeyCode == Enum.KeyCode.Return or i.KeyCode == Enum.KeyCode.KeypadEnter) then clicked = true end
+end)
 while not clicked and ls.Parent and not unloaded do
 task.wait(0.05)
 end
+kc:Disconnect()
 if not ls.Parent or unloaded then return end
-if MOB.stopLoadMusic then MOB.stopLoadMusic() end -- leaving the loading screen: stop the loop
+if MOB.fadeLoadMusic then MOB.fadeLoadMusic(1.5) end -- leaving the loading screen: the loop fades away
+sfx("slam")
+if MOB.loadSparks then
+local bp, bs = goBtn.AbsolutePosition, goBtn.AbsoluteSize
+MOB.loadSparks(bp.X + bs.X / 2, bp.Y + bs.Y / 2, 40, 180)
+end
+for _, ar in ipairs(arrows) do ar:Destroy() end
 goBtn:Destroy()
 end
 sfx("confirm")
