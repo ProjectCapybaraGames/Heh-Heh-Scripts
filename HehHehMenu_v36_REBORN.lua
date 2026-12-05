@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.96", -- << CHANGE THIS to the new version number (e.g. "37.97")
+version = "37.99", -- << CHANGE THIS to the new version number (e.g. "37.99")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -1062,6 +1062,8 @@ local animP = newTab("Anims")
 local execP = newTab("Exec")
 local gamesP = newTab("Games")
 MOB.extraGP = newTab("Extra Games") -- v37.79: more game tools (Damage Aura)
+MOB.opP = newTab("VERY OP") -- v37.97: three very strong mods the server can see
+MOB.srvP = newTab("Server Finder") -- v37.98: find / join servers by ping, players, FPS, or join a user
 local extraP = newTab("Extra")
 MOB.perfP = newTab("Performance") -- v37.64: third from the bottom (RAM, FPS, ping and more)
 MOB.profileP = newTab("Profile Manager") -- v36.32: second from the bottom
@@ -20637,6 +20639,7 @@ return f
 end
 return false
 end
+MOB.skipPlayer = skipPlayer -- v37.97: the VERY OP tab uses the same skip list
 local function rescan() -- v37.79: cheap rebuild from the tracked Humanoid set (no more full workspace scans, which made flying stutter)
 local out = {}
 local me = player.Character
@@ -20856,6 +20859,395 @@ end
 if AC.acc >= AC.delay then AC.acc = 0 end -- hit the per-frame cap: drop the backlog
 end)
 end, stop)
+end)
+end)()
+;(function() -- v37.97 VERY OP tab: three strong mods that work through things the server really sees (your character's position / physics, touch events, prompts, tool use)
+pcall(function()
+local P = MOB.opP
+if not P then return end
+local ftiV = getfenv().firetouchinterest
+local fppV = getfenv().fireproximityprompt
+local OP = { range = 150, sRange = 300, sDelay = 0.15, sBack = 4, sTargets = 1, prompts = true, set = { touch = {}, prompt = {}, hum = {} }, conns = {}, tracking = 0, token = 0, cTok = 0, sTok = 0, cT = false, sT = false }
+local HAZ = { "kill", "lava", "damage", "death", "void", "spike", "trap", "acid", "poison", "laser", "zap", "hurt", "deadly", "fire", "magma" }
+local function hazard(inst)
+local n = string.lower(inst.Name)
+local pn = inst.Parent and string.lower(inst.Parent.Name) or ""
+for _, h in ipairs(HAZ) do
+if string.find(n, h, 1, true) or string.find(pn, h, 1, true) then return true end
+end
+return false
+end
+local function track(d)
+if d:IsA("TouchTransmitter") then OP.set.touch[d] = true
+elseif d:IsA("ProximityPrompt") then OP.set.prompt[d] = true
+elseif d:IsA("Humanoid") then OP.set.hum[d] = true end
+end
+local function untrack(d)
+OP.set.touch[d] = nil
+OP.set.prompt[d] = nil
+OP.set.hum[d] = nil
+end
+local function trackStart() -- one shared scan + live updates for all three mods
+OP.tracking += 1
+if OP.tracking > 1 then return end
+OP.token += 1
+local my = OP.token
+OP.set = { touch = {}, prompt = {}, hum = {} }
+table.insert(OP.conns, workspace.DescendantAdded:Connect(track))
+table.insert(OP.conns, workspace.DescendantRemoving:Connect(untrack))
+task.spawn(function()
+local n = 0
+for _, d in ipairs(workspace:GetDescendants()) do
+if OP.token ~= my then return end
+track(d)
+n += 1
+if n % 3000 == 0 then task.wait() end
+end
+end)
+end
+local function trackStop()
+OP.tracking = math.max(0, OP.tracking - 1)
+if OP.tracking > 0 then return end
+OP.token += 1
+for _, c in ipairs(OP.conns) do c:Disconnect() end
+OP.conns = {}
+end
+local function useTrack(flag, on)
+if on and not OP[flag] then OP[flag] = true trackStart()
+elseif (not on) and OP[flag] then OP[flag] = false trackStop() end
+end
+
+-- 1) OMNI COLLECT: touches every pickup / pad and presses every prompt in range from where you stand
+local function collectStop() OP.cTok += 1 useTrack("cT", false) end
+local function collectStart()
+OP.cTok += 1
+local my = OP.cTok
+useTrack("cT", true)
+task.spawn(function()
+while OP.cTok == my and not unloaded do
+local r = getRoot()
+if r and ftiV then
+local me = player.Character
+local n = 0
+for t in pairs(OP.set.touch) do
+local part = t.Parent
+if part and part:IsA("BasePart") and (part.Position - r.Position).Magnitude <= OP.range and not (me and part:IsDescendantOf(me)) and not hazard(part) then
+local mdl = part:FindFirstAncestorOfClass("Model")
+if not (mdl and mdl:FindFirstChildOfClass("Humanoid")) then
+pcall(ftiV, r, part, 0)
+pcall(ftiV, r, part, 1)
+n += 1
+if n >= 40 then break end
+end
+end
+end
+end
+if r and fppV and OP.prompts then
+local n = 0
+for pr in pairs(OP.set.prompt) do
+if pr.Enabled and pr.Parent then
+local pp = pr.Parent
+local pos = pp:IsA("BasePart") and pp.Position or (pp:IsA("Attachment") and pp.WorldPosition) or nil
+if pos and (pos - r.Position).Magnitude <= OP.range then
+pcall(fppV, pr)
+n += 1
+if n >= 10 then break end
+end
+end
+end
+end
+task.wait(0.25)
+end
+end)
+end
+table.insert(shutdownHooks, collectStop)
+
+-- 2) TELEPORT STRIKE: blinks behind the nearest target, swings your tool and fires its touch
+local TNAMES = { "NPCs only", "Players + NPCs", "Players only" }
+local function findTool(char)
+local held = char:FindFirstChildOfClass("Tool")
+if held then return held end
+local bp = player:FindFirstChildOfClass("Backpack")
+if not bp then return nil end
+local pick
+for _, t in ipairs(bp:GetChildren()) do
+if t:IsA("Tool") then
+if string.find(string.lower(t.Name), "sword", 1, true) then return t end
+pick = pick or t
+end
+end
+return pick
+end
+local function strikeStop() OP.sTok += 1 useTrack("sT", false) end
+local function strikeStart()
+OP.sTok += 1
+local my = OP.sTok
+useTrack("sT", true)
+task.spawn(function()
+while OP.sTok == my and not unloaded do
+local r, char, hum = getRoot(), player.Character, getHum()
+if r and char and hum and hum.Health > 0 then
+local best, bd
+for h in pairs(OP.set.hum) do
+local m = h.Parent
+if m and m ~= char and h.Health > 0 and m:IsA("Model") then
+local tr = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+if tr then
+local pl = Players:GetPlayerFromCharacter(m)
+local ok
+if pl then ok = OP.sTargets ~= 1 and not (MOB.skipPlayer and MOB.skipPlayer(pl)) else ok = OP.sTargets ~= 3 end
+if ok then
+local d = (tr.Position - r.Position).Magnitude
+if d <= OP.sRange and (not bd or d < bd) then best, bd = tr, d end
+end
+end
+end
+end
+if best then
+local tp = (best.CFrame * CFrame.new(0, 0, OP.sBack)).Position
+r.CFrame = CFrame.lookAt(tp, Vector3.new(best.Position.X, tp.Y, best.Position.Z))
+r.AssemblyLinearVelocity = Vector3.zero
+local tool = findTool(char)
+if tool then
+if tool.Parent ~= char then pcall(function() hum:EquipTool(tool) end) end
+pcall(function() tool:Activate() end)
+local handle = tool:FindFirstChild("Handle")
+if handle and ftiV then
+pcall(ftiV, handle, best, 0)
+pcall(ftiV, handle, best, 1)
+end
+end
+end
+end
+task.wait(OP.sDelay)
+end
+end)
+end
+table.insert(shutdownHooks, strikeStop)
+
+-- 3) UNSTOPPABLE BODY: no stun, no ragdoll, no knockback / fling, no forced spin
+local uConn
+local function unStop()
+if uConn then uConn:Disconnect() uConn = nil end
+end
+local function unStart()
+unStop()
+uConn = RunService.Heartbeat:Connect(function()
+if unloaded then unStop() return end
+local hum, r = getHum(), getRoot()
+if not (hum and r) or hum.Health <= 0 then return end
+local flying = MOB.isFlying and MOB.isFlying()
+if not flying then
+if hum.PlatformStand then hum.PlatformStand = false end
+local st = hum:GetState()
+if st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.Physics then
+hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+end
+local v = r.AssemblyLinearVelocity
+local lim = math.max(150, S.walk * 2 + 50)
+if Vector3.new(v.X, 0, v.Z).Magnitude > lim then r.AssemblyLinearVelocity = Vector3.new(0, math.min(v.Y, 0), 0) end
+if r.AssemblyAngularVelocity.Magnitude > 20 then r.AssemblyAngularVelocity = Vector3.zero end
+end
+if hum.WalkSpeed < S.walk then hum.WalkSpeed = S.walk end
+if hum.UseJumpPower and hum.JumpPower < S.jump then hum.JumpPower = S.jump end
+end)
+end
+table.insert(shutdownHooks, unStop)
+
+addGameBanner(P, "VERY OP")
+addLabel(P, "Three strong mods built to work on the server, not just on your screen. The server only believes what your own character does (where it is, how it moves, what it touches, what tool you use), so these all use exactly that. The game itself can still block or rubber-band some of it. Use at your own risk.")
+addGameBanner(P, "OMNI COLLECT")
+addLabel(P, "Touches every pickup, coin, orb and touch pad inside the range from where you stand, and presses every prompt too. It skips anything with a danger name (lava, kill, damage ...) and anything on a character. Needs firetouchinterest (prompts need fireproximityprompt).")
+addStepper(P, "Collect Range (studs)", 20, 500, 10, OP.range, function(v) OP.range = v end)
+addToggle(P, "Omni Collect: also press prompts", function() OP.prompts = true end, function() OP.prompts = false end).set(true)
+addToggle(P, "Omni Collect", function() collectStart() end, function() collectStop() end)
+addGameBanner(P, "TELEPORT STRIKE")
+addLabel(P, "Blinks behind the nearest target again and again, equips your sword (or first tool), swings it and fires its touch on the target. Targets start on NPCs only. Players on your Damage Aura skip list (friends and names, Extra Games tab) are never hit.")
+local tBtn
+tBtn = addAction(P, "Strike Targets: " .. TNAMES[OP.sTargets] .. " (tap)", function()
+OP.sTargets = OP.sTargets % #TNAMES + 1
+tBtn.Text = "Strike Targets: " .. TNAMES[OP.sTargets] .. " (tap)"
+end)
+addStepper(P, "Strike Range (studs)", 50, 1000, 50, OP.sRange, function(v) OP.sRange = v end)
+addStepper(P, "Strike Speed (sec per blink)", 0.05, 1, 0.05, OP.sDelay, function(v) OP.sDelay = v end)
+addStepper(P, "Strike Distance Behind Target", 2, 10, 1, OP.sBack, function(v) OP.sBack = v end)
+addToggle(P, "Teleport Strike", function() strikeStart() end, function() strikeStop() end)
+addGameBanner(P, "UNSTOPPABLE BODY")
+addLabel(P, "Stops stuns, ragdoll and knockback: it stands you back up, cancels fling-speed pushes and forced spinning, and puts your walk speed and jump back if the game lowers them. It pauses while Fly is on.")
+addToggle(P, "Unstoppable Body", function() unStart() end, function() unStop() end)
+end)
+end)()
+;(function() -- v37.98 SERVER FINDER tab: best ping / lowest players / most players / best FPS / random, Join User, Join Job ID
+pcall(function()
+local P = MOB.srvP
+if not P then return end
+local env = getfenv()
+local reqF = env.request or env.http_request or (env.syn and env.syn.request) or (env.http and env.http.request)
+local SF = { sort = store.get("srvSort", 1), pages = 3, minFree = 1, busy = false, rows = {}, err = false }
+local SORTS = { "Best ping", "Lowest players", "Most players (not full)", "Best FPS", "Random" }
+if type(SF.sort) ~= "number" or SF.sort < 1 or SF.sort > #SORTS then SF.sort = 1 end
+local statusL
+local function status(t) if statusL then statusL.Text = t end end
+local function httpGet(url)
+if reqF then
+local ok, res = pcall(reqF, { Url = url, Method = "GET" })
+if ok and type(res) == "table" then return res.StatusCode, res.Body end
+end
+local ok, body = pcall(function() return game:HttpGet(url) end)
+if ok then return 200, body end
+return nil, nil
+end
+local function fetchServers()
+local list, cursor = {}, nil
+SF.err = false
+for pg = 1, SF.pages do
+status("Scanning servers... page " .. pg .. " of " .. SF.pages)
+local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&excludeFullGames=false&limit=100" .. (cursor and ("&cursor=" .. HttpService:UrlEncode(cursor)) or "")
+local code, body = httpGet(url)
+if code == 429 then status("Roblox says slow down (rate limit). Wait a minute and try again.") SF.err = true break end
+if not body then status("Could not reach the Roblox server list. Your executor may block web requests.") SF.err = true break end
+local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+if not (ok and type(data) == "table" and type(data.data) == "table") then status("Got an unexpected answer from Roblox.") SF.err = true break end
+for _, sv in ipairs(data.data) do list[#list + 1] = sv end
+cursor = data.nextPageCursor
+if not cursor then break end
+task.wait(0.5)
+end
+return list
+end
+local function pick(list)
+local out = {}
+for _, sv in ipairs(list) do
+if sv.id ~= game.JobId and type(sv.playing) == "number" and type(sv.maxPlayers) == "number" and sv.maxPlayers - sv.playing >= SF.minFree then out[#out + 1] = sv end
+end
+local m = SF.sort
+if m == 5 then
+for i = #out, 2, -1 do
+local j = math.random(i)
+out[i], out[j] = out[j], out[i]
+end
+else
+table.sort(out, function(a, b)
+if m == 1 then return (a.ping or 1e9) < (b.ping or 1e9)
+elseif m == 2 then return a.playing < b.playing
+elseif m == 3 then return a.playing > b.playing
+else return (a.fps or 0) > (b.fps or 0) end
+end)
+end
+return out
+end
+local function joinId(placeId, jobId)
+status("Joining the server... the screen will change in a moment.")
+local ok, err = pcall(function() TeleportService:TeleportToPlaceInstance(placeId, jobId, player) end)
+if not ok then status("Could not join: " .. tostring(err)) end
+end
+local tfc = TeleportService.TeleportInitFailed:Connect(function(_, _, msg) status("Teleport failed: " .. tostring(msg)) end)
+table.insert(shutdownHooks, function() tfc:Disconnect() end)
+local anchor
+local function clearRows()
+for _, b in ipairs(SF.rows) do b:Destroy() end
+SF.rows = {}
+end
+local function showRows(list)
+clearRows()
+for i = 1, math.min(#list, 10) do
+local sv = list[i]
+local txt = string.format("#%d   Ping %s   |   %d/%d players   |   FPS %s", i, sv.ping and (math.floor(sv.ping) .. " ms") or "?", sv.playing, sv.maxPlayers, sv.fps and tostring(math.floor(sv.fps)) or "?")
+local b = makeButton(P, txt)
+b.LayoutOrder = (anchor and anchor.LayoutOrder or 0) + i
+b.Activated:Connect(function() joinId(game.PlaceId, sv.id) end)
+SF.rows[#SF.rows + 1] = b
+end
+end
+local function search(joinFirst)
+if SF.busy then status("Already scanning...") return end
+SF.busy = true
+task.spawn(function()
+local list = fetchServers()
+local picked = pick(list)
+SF.busy = false
+if #picked == 0 then
+clearRows()
+if not SF.err then status("No server matched (scanned " .. #list .. "). Try needing fewer free slots, or scan more pages.") end
+return
+end
+if joinFirst then joinId(game.PlaceId, picked[1].id) return end
+showRows(picked)
+status("Found " .. #picked .. " matching servers out of " .. #list .. " scanned. The top 10 are listed under RESULTS: tap one to join it.")
+end)
+end
+local function joinUser(name)
+name = string.gsub(name or "", "%s", "")
+if name == "" then status("Type a username first.") return end
+if SF.busy then status("Already working...") return end
+SF.busy = true
+task.spawn(function()
+status("Looking up " .. name .. "...")
+local okU, uid = pcall(function() return Players:GetUserIdFromNameAsync(name) end)
+if not okU or type(uid) ~= "number" then SF.busy = false status("No Roblox user called " .. name .. ".") return end
+local placeId, jobId
+if reqF then -- Roblox's own presence lookup: it only returns a server when that player allows being joined
+local ok, res = pcall(reqF, { Url = "https://presence.roblox.com/v1/presence/users", Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode({ userIds = { uid } }) })
+if ok and type(res) == "table" and res.StatusCode == 200 and type(res.Body) == "string" then
+local okJ, d = pcall(function() return HttpService:JSONDecode(res.Body) end)
+local pr = okJ and type(d) == "table" and d.userPresences and d.userPresences[1]
+if pr and pr.placeId and pr.gameId then placeId, jobId = pr.placeId, pr.gameId end
+end
+end
+if not jobId then -- fallback: Roblox's join-a-friend lookup
+local okT, a, b2, c = pcall(function() return TeleportService:GetPlayerPlaceInstanceAsync(uid) end)
+if okT then
+for _, v in ipairs({ a, b2, c }) do
+if type(v) == "number" and v > 0 then placeId = placeId or v
+elseif type(v) == "string" and #v == 36 and string.find(v, "-", 1, true) then jobId = v end
+end
+end
+end
+SF.busy = false
+if placeId and jobId then
+if jobId == game.JobId then status(name .. " is already in your server.") return end
+joinId(placeId, jobId)
+else
+status("Could not find a server to join for " .. name .. ". They may be offline, in a private server, or have joins turned off (Roblox only lets you join friends or players who allow it), or your executor blocks the lookup.")
+end
+end)
+end
+
+addGameBanner(P, "SERVER FINDER")
+statusL = addLabel(P, "Scans this game's public servers. Pick how to sort, then tap Find Servers. The ping and FPS numbers are Roblox's own numbers for each server (the average of its players), not measured from you.")
+local sBtn
+sBtn = addAction(P, "Sort By: " .. SORTS[SF.sort] .. " (tap)", function()
+SF.sort = SF.sort % #SORTS + 1
+store.set("srvSort", SF.sort)
+sBtn.Text = "Sort By: " .. SORTS[SF.sort] .. " (tap)"
+end)
+addStepper(P, "Pages To Scan (100 servers each)", 1, 10, 1, SF.pages, function(v) SF.pages = math.floor(v) end)
+addStepper(P, "Free Slots Needed", 1, 30, 1, SF.minFree, function(v) SF.minFree = math.floor(v) end)
+addAction(P, "Find Servers (show top 10)", function() search(false) end)
+addAction(P, "Join Best Server Now", function() search(true) end)
+anchor = addGameBanner(P, "RESULTS")
+addGameBanner(P, "JOIN ANYONE")
+addLabel(P, "Type a username and press Enter (or tap Join User). It asks Roblox where that player is and joins their server. Roblox only gives this out for players you are allowed to join (friends, or players with joins on), so it will not work for everyone.")
+local ub = makeBox(P, "Username, then press Enter")
+ub.FocusLost:Connect(function(enter) if enter then joinUser(ub.Text) end end)
+addAction(P, "Join User", function() joinUser(ub.Text) end)
+addGameBanner(P, "OTHER")
+local jb = makeBox(P, "Paste a Job ID to join that server")
+addAction(P, "Join Job ID (this game)", function()
+local id = string.gsub(jb.Text, "%s", "")
+if id == "" then status("Paste a Job ID first.") return end
+joinId(game.PlaceId, id)
+end)
+addAction(P, "Copy My Job ID", function()
+local sc = env.setclipboard or env.toclipboard or (env.Clipboard and env.Clipboard.set)
+if sc then
+pcall(sc, game.JobId)
+status("Copied this server's Job ID.")
+else
+status("This server's Job ID: " .. game.JobId)
+end
+end)
+addAction(P, "Rejoin This Server", function() joinId(game.PlaceId, game.JobId) end)
 end)
 end)()
 respawnConn = player.CharacterAdded:Connect(function()
@@ -21394,6 +21786,13 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.98", {
+"New Server Finder tab: scans the game's public servers and sorts them by Best ping, Lowest players, Most players, Best FPS or Random (choose pages to scan and free slots needed). Find Servers lists the top 10 to tap and join, Join Best Server Now joins the top one.",
+"Join Anyone: type a username and it joins that player's server (works for players Roblox lets you join). Also Join Job ID, Copy My Job ID and Rejoin This Server.",
+} },
+{ "37.97", {
+"New VERY OP tab with 3 strong mods that work on the server, not just on your screen: Omni Collect (touches every pickup / touch pad and presses every prompt in range), Teleport Strike (blinks behind the nearest target, swings your tool and fires its touch, skips your Damage Aura skip list) and Unstoppable Body (no stun, ragdoll, knockback, fling or forced spin).",
+} },
 { "37.96", {
 "UI fixes: text boxes now have padding, left-aligned text and a clipped, truncated placeholder (no more text touching or overlapping the border).",
 "Long notices (toasts) are capped in width and truncated instead of running off the screen.",
