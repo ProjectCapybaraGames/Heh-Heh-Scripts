@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.43", -- << CHANGE THIS to the new version number (e.g. "36.44")
+version = "37.53", -- << CHANGE THIS to the new version number (e.g. "36.44")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -2107,7 +2107,7 @@ end
 table.insert(shutdownHooks, function() pcall(PM.flush) end)
 end
 -- v36.43 COMMAND CENTER core: every switch / button built at start-up can be starred (favorite). Favorites + recently used live in the Command Center tab.
-MOB.CC = { items = {}, counts = {}, favs = store.get("ccFavs", {}), recent = store.get("ccRecent", {}), stars = {}, rows = {} }
+MOB.CC = { items = {}, counts = {}, favs = store.get("ccFavs", {}), recent = store.get("ccRecent", {}), binds = store.get("ccBinds", {}), byCombo = {}, stars = {}, rows = {} }
 do
 local CC = MOB.CC
 if type(CC.favs) ~= "table" then CC.favs = {} end
@@ -2252,6 +2252,70 @@ end
 end
 end
 table.insert(shutdownHooks, function() pcall(store.set, "ccFavs", CC.favs) pcall(store.set, "ccRecent", CC.recent) end)
+
+-- v36.43 SHORTCUTS: right-click a mod (anything with a diamond) -> press the key you want
+if type(CC.binds) ~= "table" then CC.binds = {} end
+local MODK = { LeftShift = true, RightShift = true, LeftControl = true, RightControl = true, LeftAlt = true, RightAlt = true, LeftMeta = true, RightMeta = true }
+local DIG = { One = "1", Two = "2", Three = "3", Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0" }
+function CC.display(combo)
+return (string.gsub(combo, "%w+$", function(k) return DIG[k] or k end))
+end
+function CC.rebuildBinds()
+CC.byCombo = {}
+for id, combo in pairs(CC.binds) do
+if type(combo) == "string" then CC.byCombo[combo] = id end
+end
+end
+CC.rebuildBinds()
+function CC.comboOf(i) -- the key being pressed + any Ctrl / Alt / Shift held, e.g. "Alt+K"
+if i.UserInputType ~= Enum.UserInputType.Keyboard then return nil end
+local k = i.KeyCode
+if k == Enum.KeyCode.Unknown or MODK[k.Name] then return nil end
+local c = ""
+if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then c = c .. "Ctrl+" end
+if UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt) then c = c .. "Alt+" end
+if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then c = c .. "Shift+" end
+return c .. k.Name
+end
+function CC.setBind(id, combo) -- combo nil = remove the shortcut
+local it = CC.items[id]
+CC.capturing = nil
+local note = ""
+if combo then
+for k, v in pairs(CC.binds) do
+if v == combo and k ~= id then
+CC.binds[k] = nil
+local o = CC.items[k]
+note = "  (moved from " .. (o and o.name or "another mod") .. ")"
+end
+end
+CC.binds[id] = combo
+else
+CC.binds[id] = nil
+end
+CC.rebuildBinds()
+store.set("ccBinds", CC.binds)
+if MOB.toast then
+if combo then MOB.toast((it and it.name or "Mod") .. "  shortcut: " .. CC.display(combo) .. note, GOLD)
+else MOB.toast((it and it.name or "Mod") .. "  shortcut removed", Color3.fromRGB(200, 200, 200)) end
+end
+if CC.refresh then CC.refresh() end
+end
+function CC.capture(id) -- starts listening for the next key press
+local it = CC.items[id]
+if not it then return end
+CC.capTok = (CC.capTok or 0) + 1
+local my = CC.capTok
+CC.capturing = id
+sfx("click")
+if MOB.toast then MOB.toast("Press a key for " .. it.name .. "  (Ctrl / Alt / Shift + key works too).  Esc = cancel, Backspace = remove", GOLD) end
+task.delay(10, function()
+if CC.capturing == id and CC.capTok == my then CC.capturing = nil end
+end)
+end
+function CC.rclick(btn, id) -- right-click on a button starts the shortcut capture
+btn.MouseButton2Click:Connect(function() CC.capture(id) end)
+end
 end
 local activeToggles = {}
 local function addToggle(page, name, onFn, offFn)
@@ -2278,7 +2342,10 @@ pill.BorderSizePixel = 0
 pill.Active = false
 pill.ZIndex = btn.ZIndex + 2
 local deco = MOB.unpad(btn, 10, rpad)
-if ccIt then MOB.CC.star(deco, ccIt.id, -52) end
+if ccIt then
+MOB.CC.star(deco, ccIt.id, -52)
+MOB.CC.rclick(btn, ccIt.id)
+end
 pill.Parent = deco
 local knob = Instance.new("Frame")
 knob.AnchorPoint = Vector2.new(0, 0.5)
@@ -2353,6 +2420,7 @@ local apad = Instance.new("UIPadding")
 apad.PaddingRight = UDim.new(0, 28)
 apad.Parent = b
 MOB.CC.star(MOB.unpad(b, 0, 28), ccIt.id, -4)
+MOB.CC.rclick(b, ccIt.id)
 end
 b.Activated:Connect(function(...)
 if ccIt then MOB.CC.used(ccIt.id) end
@@ -20105,6 +20173,7 @@ pad.PaddingRight = UDim.new(0, 30)
 pad.Parent = b
 CC.star(MOB.unpad(b, 0, 30), it.id, -6)
 b.Activated:Connect(function() CC.run(it) end)
+CC.rclick(b, it.id)
 if it.kind == "t" then
 CC.rows[it.id] = CC.rows[it.id] or {}
 table.insert(CC.rows[it.id], b)
@@ -20122,7 +20191,7 @@ end
 CC.rows = {}
 local ok, err = pcall(function()
 addHeader(page, "COMMAND CENTER")
-addLabel(page, "Tap the diamond at the right of any switch or button in the menu to favorite it (gold = favorite). Your favorites and recently used mods show up here so you can run them from one place. Tap a diamond here to remove it.")
+addLabel(page, "Tap the diamond at the right of any switch or button in the menu to favorite it (gold = favorite). Your favorites and recently used mods show up here so you can run them from one place. Tap a diamond here to remove it. RIGHT-CLICK any mod to give it your own keyboard shortcut.")
 local shown, hidden = 0, 0
 local favItems = {}
 for _, id in ipairs(CC.favs) do
@@ -20134,7 +20203,8 @@ if #favItems == 0 then
 addLabel(page, "No favorites yet. Open any tab and tap the diamond next to a mod.")
 end
 for i, it in ipairs(favItems) do
-row(page, it, i <= 9 and ("[Alt+" .. i .. "] ") or nil, nil)
+local bd = CC.binds[it.id]
+row(page, it, bd and ("[" .. CC.display(bd) .. "] ") or (i <= 9 and ("[Alt+" .. i .. "] ") or nil), nil)
 end
 if hidden > 0 then
 addLabel(page, hidden .. " favorite(s) are not available here (they belong to a game section that is not in this game).")
@@ -20165,8 +20235,28 @@ store.set("ccRecent", CC.recent)
 CC.build()
 end)
 end
+local sc = {}
+for id, combo in pairs(CC.binds) do
+local it = CC.items[id]
+if it then table.insert(sc, { it = it, combo = combo }) end
+end
+table.sort(sc, function(a, b) return a.it.name < b.it.name end)
+addHeader(page, "YOUR SHORTCUTS (" .. #sc .. ")")
+addLabel(page, "Right-click any mod (a switch or button with a diamond, in its own tab or here) and press the key you want. You can hold Ctrl, Alt or Shift while you press it. Esc cancels, Backspace removes the shortcut. A shortcut toggles a switch or runs a button. It does not work while you type in a box.")
+for _, e in ipairs(sc) do
+row(page, e.it, "[" .. CC.display(e.combo) .. "] ", "  [" .. e.it.tab .. "]")
+end
+if #sc > 0 then
+addAction(page, "Remove all shortcuts", function()
+CC.binds = {}
+CC.rebuildBinds()
+store.set("ccBinds", CC.binds)
+if MOB.toast then MOB.toast("All shortcuts removed", Color3.fromRGB(200, 200, 200)) end
+CC.build()
+end)
+end
 addHeader(page, "PC CONTROLS")
-addLabel(page, "MENU: Right Shift = show / hide the menu. Z = Fix Stuck Mouse. Alt + 1 to 9 = run your 1st to 9th favorite (the [Alt+N] tags above); a switch toggles, a button runs.")
+addLabel(page, "MENU: Right Shift = show / hide the menu. Z = Fix Stuck Mouse. Alt + 1 to 9 = run your 1st to 9th favorite (the [Alt+N] tags above) unless you gave that mod its own shortcut. Right-click a mod to set your own shortcut.")
 addLabel(page, "MOVE: Fly = W A S D, Space up, Left Ctrl down, Left Shift boost, B brake. Sprint = hold Left Shift. Glide = hold Space in the air. Fast Fall = hold Left Ctrl in the air. Blink = F. Blink Key = B. Charge Jump = hold Space on the ground, let go to launch.")
 addLabel(page, "EXTRA: Dash = Q. Zoom = hold C. Blink Dash = Q (3 charges). Freecam = W A S D, Q / E down / up, hold Right Mouse to look, Shift = fast.")
 addLabel(page, "OP MODS: Ground Slam = G. Telekinesis = click a part to grab it, then R drop, F freeze, G formation, V throw mode, T throw, Y orbit, U force blast, H grab cone, N boomerang on every throw, J recall, scroll = push / pull, Q / E build anchor / unanchor (Build mode).")
@@ -20177,13 +20267,34 @@ CC.building = false
 task.defer(function() if page.Parent then page.CanvasPosition = keep end end)
 end
 local altc = UIS.InputBegan:Connect(function(i, gp)
-if gp or unloaded then return end
+if unloaded then return end
+if CC.capturing then -- right-click started a capture: the next key is the shortcut
+if i.UserInputType ~= Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
+local id = CC.capturing
+local k = i.KeyCode
+if k == Enum.KeyCode.Escape then
+CC.capturing = nil
+if MOB.toast then MOB.toast("Shortcut cancelled", Color3.fromRGB(200, 200, 200)) end
+elseif k == Enum.KeyCode.Backspace or k == Enum.KeyCode.Delete then
+CC.setBind(id, nil)
+else
+local combo = CC.comboOf(i)
+if combo then CC.setBind(id, combo) end
+end
+return
+end
+if gp or UIS:GetFocusedTextBox() then return end
+local combo = CC.comboOf(i)
+if combo then
+local id = CC.byCombo[combo]
+local it = id and CC.items[id]
+if it then pcall(CC.run, it) return end
+end
 local n = KEYIDX[i.KeyCode]
-if not n or UIS:GetFocusedTextBox() then return end
-if not (UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)) then return end
+if not n or not (UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)) then return end
 local id = CC.favs[n]
 local it = id and CC.items[id]
-if it then pcall(CC.run, it) end
+if it and not CC.binds[id] then pcall(CC.run, it) end
 end)
 table.insert(shutdownHooks, function() altc:Disconnect() end)
 end
