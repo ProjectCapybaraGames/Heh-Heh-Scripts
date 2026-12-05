@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.64", -- << CHANGE THIS to the new version number (e.g. "37.65")
+version = "37.74", -- << CHANGE THIS to the new version number (e.g. "37.75")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -1059,6 +1059,7 @@ local extraP = newTab("Extra")
 MOB.perfP = newTab("Performance") -- v37.64: third from the bottom (RAM, FPS, ping and more)
 MOB.profileP = newTab("Profile Manager") -- v36.32: second from the bottom
 local settingsP = newTab("Settings")
+MOB.logP = newTab("Update Log") -- v37.74: the very last tab
 local THEMES = {
 { "Red", Color3.fromRGB(230, 40, 40) },
 { "Orange", Color3.fromRGB(255, 120, 0) },
@@ -5734,6 +5735,7 @@ return false
 end
 function MOB.fixMouse()
 UIS.MouseBehavior = Enum.MouseBehavior.Default
+pcall(function() UIS.MouseIconEnabled = true end) -- v37.74: a hidden cursor is part of the glitch
 pcall(function() if string.find(string.lower(mouse.Icon), "mouselock") then mouse.Icon = "" end end)
 end
 local lastToggle, stuckSince, released = -100, nil, false
@@ -5752,18 +5754,62 @@ UIS.InputBegan:Connect(function(i) -- the shift keys / lock button can also be u
 if i.KeyCode == Enum.KeyCode.LeftShift or i.KeyCode == Enum.KeyCode.RightShift then lastToggle = os.clock() released = false end
 end)
 pcall(function() RunService:UnbindFromRenderStep("HH_ShiftLockFix") end)
+pcall(function() -- v37.74: a Modal button inside the menu frees the mouse even while Shift Lock is on
+local md = Instance.new("TextButton")
+md.Name = "HH_ModalFree"
+md.Text = ""
+md.Modal = true
+md.BackgroundTransparency = 1
+md.BorderSizePixel = 0
+md.Size = UDim2.fromOffset(1, 1)
+md.ZIndex = 0
+md.Parent = main
+end)
+local fixHist, backoffUntil = {}, 0
+-- v37.74 SHIFT LOCK FIX, every frame (after the camera script):
+-- 1) the menu and the loading screen ALWAYS get a free cursor, even while Shift Lock is really on
+-- 2) if the mouse is stuck locked in the centre (or pinned in place with no button held) and Shift Lock is not really on,
+--    it is released after 0.2s, whatever caused it. If a game re-locks the mouse on purpose over and over, the fix backs off for 20s.
 RunService:BindToRenderStep("HH_ShiftLockFix", Enum.RenderPriority.Camera.Value + 2, function()
 if unloaded then return end
-if UIS.MouseBehavior ~= Enum.MouseBehavior.LockCenter then stuckSince, released = nil, false return end
+local beh = UIS.MouseBehavior
+if beh ~= Enum.MouseBehavior.LockCenter and beh ~= Enum.MouseBehavior.LockCurrentPosition then
+stuckSince = nil
+return
+end
+local m1 = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+local m2 = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+local loading = MOB.loadGui ~= nil and MOB.loadGui.Parent ~= nil
+if main.Visible or loading then
+if beh == Enum.MouseBehavior.LockCenter or (not m1 and not m2) then
+stuckSince = nil
+UIS.MouseBehavior = Enum.MouseBehavior.Default
+pcall(function() UIS.MouseIconEnabled = true end)
+end
+return
+end
+local stuck
+if beh == Enum.MouseBehavior.LockCenter then
 local sl = shiftLockOn()
-if sl == true or legitLock() then stuckSince = nil return end -- shift lock really is on: leave it alone
+if sl == nil then sl = not (os.clock() - lastToggle < 3) end -- can't read Roblox's controller: only step in right after a shift press
+stuck = sl ~= true and not legitLock()
+else
+stuck = not m1 and not m2 and not freecamOn
+end
+if not stuck then
+stuckSince = nil
+return
+end
 local now = os.clock()
 stuckSince = stuckSince or now
-local afterToggle = sl == false and now - lastToggle < 3 and now - stuckSince > 0.12 -- let Roblox restore it first, then step in
-local menuOpen = main.Visible and now - stuckSince > 0.75 -- the menu needs a free cursor
-if (afterToggle or menuOpen) and not released then
-released = true
+if now - stuckSince < 0.2 or now < backoffUntil then return end
+stuckSince = nil
 MOB.fixMouse()
+fixHist[#fixHist + 1] = now
+while fixHist[1] and now - fixHist[1] > 4 do table.remove(fixHist, 1) end
+if #fixHist >= 5 then
+backoffUntil = now + 20
+fixHist = {}
 end
 end)
 table.insert(shutdownHooks, function() pcall(function() RunService:UnbindFromRenderStep("HH_ShiftLockFix") end) end)
@@ -20428,19 +20474,63 @@ if MOB.toast then pcall(MOB.toast, "New update available - open the menu and pre
 end
 MOB.checkUpdateNow = function() -- one check; returns the newer version number or nil
 local head = fetchHead()
-local v = head and string.match(head, "version%s*=%s*\"([%d%.]+)\"") -- the version line at the top of the file
+if not head then return nil, "failed" end -- v37.74: tell "could not reach GitHub" apart from "up to date"
+local v = string.match(head, "version%s*=%s*\"([%d%.]+)\"") -- the version line at the top of the file
 if v and isNewer(v, CUR) then return v end
 return nil
 end
+-- v37.74: the check interval is a setting (Settings tab, saved)
+MOB.updInterval = math.clamp(tonumber(store.get("updInterval", HH_UPDATE.interval or 15)) or 15, 5, 600)
+MOB.updLast, MOB.updStatus = nil, "waiting for the first check"
+local function doCheck()
+local ok, v, why = pcall(MOB.checkUpdateNow)
+MOB.updLast = os.clock()
+if not ok or why == "failed" then
+MOB.updStatus = "could not reach GitHub"
+elseif v then
+MOB.updStatus = "version " .. tostring(v) .. " found"
+else
+MOB.updStatus = "up to date"
+end
+if ok and v then lock(v) end
+return ok and v
+end
+addHeader(settingsP, "UPDATE CHECKER")
+local updLbl = addLabel(settingsP, "Checking soon...")
+addStepper(settingsP, "Check For Updates Every (sec)", 5, 600, 5, MOB.updInterval, function(v)
+MOB.updInterval = v
+pcall(store.set, "updInterval", v)
+end)
+addAction(settingsP, "Check For Update Now", function()
+if MOB.updateAvail then return end
+if MOB.toast then MOB.toast("Checking for updates...") end
+task.spawn(function()
+doCheck()
+if not MOB.updateAvail and MOB.toast then MOB.toast("Update check: " .. MOB.updStatus) end
+end)
+end)
+addLabel(settingsP, "How often this version looks for a newer one on GitHub (5 - 600 seconds, saved). When a newer version exists this one stops working and shows Restart script.")
+task.spawn(function() -- live status line
+while not unloaded do
+task.wait(1)
+if main.Visible and settingsP.Visible then
+local nxt = MOB.updLast and math.max(0, math.ceil(MOB.updInterval - (os.clock() - MOB.updLast))) or nil
+updLbl.Text = string.format("This version: %s  |  last check: %s  |  result: %s  |  next check: %s",
+CUR, MOB.updLast and (math.floor(os.clock() - MOB.updLast) .. "s ago") or "not yet", MOB.updStatus,
+MOB.updateAvail and "stopped (update found)" or (nxt and ("in " .. nxt .. "s") or "in a few seconds"))
+end
+end
+end)
 task.spawn(function()
 task.wait(8)
 while not unloaded and not MOB.updateAvail do
-local ok, v = pcall(MOB.checkUpdateNow)
-if ok and v then
-lock(v)
-break
+if doCheck() then break end
+local waited = 0
+while not unloaded and not MOB.updateAvail and waited < MOB.updInterval do -- re-read the setting every half second so a change applies at once
+task.wait(0.5)
+waited += 0.5
+if MOB.updLast and os.clock() - MOB.updLast >= MOB.updInterval then break end
 end
-task.wait(HH_UPDATE.interval or 15)
 end
 end)
 end
@@ -20503,6 +20593,41 @@ if l.Parent then l.Text = txt end
 end)
 end
 end
+;(function() -- v37.74 UPDATE LOG tab (newest first, add new entries at the top of this list)
+local page = MOB.logP
+if not page then return end
+local LOG = {
+{ "37.74", {
+"New Update Log tab (this one), always the very last tab.",
+"Update checker: pick how often it checks (Settings > UPDATE CHECKER, 5 - 600 seconds, saved). Live status line and a Check For Update Now button. It now says 'could not reach GitHub' instead of 'up to date' when the check fails.",
+"Shift Lock fix rewritten. The menu and the loading screen always get a free cursor, even while Shift Lock is really on. A mouse stuck in the centre is released after 0.2s (it used to need a recent toggle). A stuck pinned cursor is fixed too. Z and the Fix Stuck Mouse button still work.",
+} },
+{ "37.64", {
+"Cooler loading screen: music equalizer, beat flashes and square rings, neon floor grid, cursor trail, shimmering title.",
+"The Go to Heh Heh Menu button got a pulsing border, shine sweep, bobbing arrows and sparks. Enter works too.",
+"The loading music now fades out after you click the button.",
+"New Performance tab: FPS, ping, RAM, memory breakdown, physics and network stats, live graphs, a draggable on-screen HUD, FPS Boost, FPS Cap, latency test, report copy.",
+} },
+{ "37.54", {
+"The loading screen now waits for the Go to Heh Heh Menu button (it appears after 7.5s).",
+"The loading music loops until you leave the loading screen.",
+} },
+{ "36.43", {
+"Command Center tab: favorites (stars) and recently used mods.",
+"9 renameable profiles in Profile Manager.",
+"Hotkeys: right-click a mod and press the key you want.",
+"Update checker: a newer version on GitHub locks this one and shows Restart script.",
+} },
+}
+addHeader(page, "UPDATE LOG")
+addLabel(page, "You are on V" .. HH_UPDATE.version .. ". Newest update first.")
+for _, e in ipairs(LOG) do
+addHeader(page, "V" .. e[1] .. (e[1] == HH_UPDATE.version and "  (this version)" or ""))
+local lines = {}
+for i, t in ipairs(e[2]) do lines[i] = "- " .. t end
+addLabel(page, table.concat(lines, "\n"))
+end
+end)()
 ;(function() -- v37.64 PERFORMANCE TAB: RAM, FPS, ping, memory breakdown, physics, network, HUD and a few tools
 local page = MOB.perfP
 if not page then return end
@@ -20971,12 +21096,24 @@ ls.IgnoreGuiInset = true
 ls.ResetOnSpawn = false
 ls.DisplayOrder = 1000
 ls.Parent = MOB.guiRoot()
+MOB.loadGui = ls -- v37.74: the mouse fix keeps the cursor free while the loading screen is up
 MOB.square(ls)
 local bgf = Instance.new("Frame")
 bgf.Size = UDim2.fromScale(1, 1)
 bgf.BackgroundColor3 = WHITE
 bgf.BorderSizePixel = 0
 bgf.Parent = ls
+pcall(function() -- v37.74: a Modal button frees the mouse even while Shift Lock is on
+local md = Instance.new("TextButton")
+md.Name = "HH_ModalFree"
+md.Text = ""
+md.Modal = true
+md.BackgroundTransparency = 1
+md.BorderSizePixel = 0
+md.Size = UDim2.fromOffset(1, 1)
+md.ZIndex = 0
+md.Parent = bgf
+end)
 table.insert(shutdownHooks, function()
 if ls.Parent then ls:Destroy() end
 end)
