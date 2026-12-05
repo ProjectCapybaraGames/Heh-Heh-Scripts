@@ -1867,7 +1867,7 @@ tg.Parent = title
 MOB.TS:Create(tg, TweenInfo.new(2.6, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1), { Offset = Vector2.new(1, 0) }):Play()
 end
 MOB.glossStr = store.get("glossStr", 4)
-MOB.glossOn = store.get("glossUI", true)
+MOB.glossOn = false; store.set("glossUI", false)
 MOB.glossObjs = {}
 function MOB.glossAmtOf() return 0.97 - MOB.glossStr * 0.045 end
 function MOB.setGloss(on) -- v37.77: shiny sheen on every button, strength is adjustable
@@ -3820,7 +3820,7 @@ return function(v) on = v store.set(key, v) refresh() apply(v) end
 end
 local fxSet = optToggle("UI Effects", "uiFx", true, function(v) MOB.fxOn = v end)
 do -- v37.77: glossy UI + loader music options
-optToggle("Glossy UI (shine on every button)", "glossUI", true, function(v) MOB.setGloss(v) end)
+optToggle("Glossy UI (shine on every button)", "glossUI", false, function(v) MOB.setGloss(v) end)
 addStepper(extraP, "Gloss Strength", 1, 10, 1, MOB.glossStr, function(v) MOB.glossStr = v MOB.setGloss() MOB.saveSoon("glossStr", v) end)
 optToggle("Loading Screen Music", "loadMusicOn", true, function() end)
 addStepper(extraP, "Loading Music Volume", 0, 1, 0.1, store.get("loadMusicVol", 0.6), function(v) store.set("loadMusicVol", v) end)
