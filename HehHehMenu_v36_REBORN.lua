@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.99", -- << CHANGE THIS to the new version number (e.g. "37.99")
+version = "38.00", -- << CHANGE THIS to the new version number (e.g. "37.100")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -1731,8 +1731,7 @@ f.Text = text
 f.TextColor3 = color
 f.TextTransparency = 1
 f.ZIndex = 50
-f.TextTruncate = Enum.TextTruncate.AtEnd -- v37.96: a long notice can no longer run off the screen
-do local tc = Instance.new("UISizeConstraint") tc.MaxSize = Vector2.new(640, 28) tc.Parent = f end
+do local tc = Instance.new("UISizeConstraint") tc.MaxSize = Vector2.new(640, 28) tc.Parent = f end -- v37.96: a long notice can no longer grow past the screen
 local pd = Instance.new("UIPadding")
 pd.PaddingLeft = UDim.new(0, 18)
 pd.PaddingRight = UDim.new(0, 12)
@@ -21786,6 +21785,9 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.99", {
+"Fixed notifications (toasts) showing only the empty squares and no text. The text cut-off added in 37.96 collapsed the notice, so it was removed.",
+} },
 { "37.98", {
 "New Server Finder tab: scans the game's public servers and sorts them by Best ping, Lowest players, Most players, Best FPS or Random (choose pages to scan and free slots needed). Find Servers lists the top 10 to tap and join, Join Best Server Now joins the top one.",
 "Join Anyone: type a username and it joins that player's server (works for players Roblox lets you join). Also Join Job ID, Copy My Job ID and Rejoin This Server.",
