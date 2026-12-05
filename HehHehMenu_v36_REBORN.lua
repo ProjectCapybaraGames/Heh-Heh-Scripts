@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.77", -- << CHANGE THIS to the new version number (e.g. "37.78")
+version = "37.78", -- << CHANGE THIS to the new version number (e.g. "37.79")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -519,7 +519,7 @@ deco.Active = false
 deco.Position = UDim2.fromOffset(-l, 0)
 deco.Size = UDim2.new(1, l + r, 1, 0)
 for _, c in ipairs(b:GetChildren()) do
-if c.Name == "Shine" or c.Name == "Bevel" or c.Name == "BevelHi" or c.Name == "Notch" then c.Parent = deco end
+if c.Name == "Shine" or c.Name == "Bevel" or c.Name == "BevelHi" or c.Name == "Notch" or c.Name == "Gloss" or c.Name == "HoverBar" then c.Parent = deco end -- v37.78: gloss + hover bar now cover the padded edge too
 end
 deco.Parent = b
 return deco
@@ -1961,7 +1961,7 @@ fl.BackgroundTransparency = 0.78
 fl.BorderSizePixel = 0
 fl.Active = false
 fl.ZIndex = b.ZIndex + 2
-fl.Parent = b
+fl.Parent = b:FindFirstChild("Deco") or b -- v37.78: full width, even with padding
 MOB.TS:Create(fl, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
 Debris:AddItem(fl, 0.3)
 for k = 1, 6 do
@@ -1974,7 +1974,7 @@ sq.BackgroundColor3 = (k % 3 == 0) and WHITE or ACCENT
 sq.BorderSizePixel = 0
 sq.Active = false
 sq.ZIndex = b.ZIndex + 3
-sq.Parent = b
+sq.Parent = b:FindFirstChild("Deco") or b
 local a = math.random() * math.pi * 2
 local d = math.random(24, 70)
 MOB.TS:Create(sq, TweenInfo.new(0.35 + math.random() * 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
@@ -21015,6 +21015,9 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.78", {
+"Fixed buttons looking cut off: the gloss, hover underline and click flash now cover the full width of every button, including the ones with a favorite diamond (they stopped short of the right edge).",
+} },
 { "37.77", {
 "Shaders: 10 new glossy / high-end presets (GlossyChrome, WetNeon, CrystalClear, CandyGloss, LuxeGold, FrozenGlass, SunsetGlass, MidnightGloss, UltraVivid, Dreamscape).",
 "New Glossy World toggle: every part reflects light (adjustable Gloss Amount, never makes a part duller). Bloom Pulse and Rainbow Tint toggles.",
