@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.82", -- << CHANGE THIS to the new version number (e.g. "37.83")
+version = "37.93", -- << CHANGE THIS to the new version number (e.g. "37.94")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -2679,8 +2679,9 @@ label.TextColor3 = WHITE
 label.Text = name .. ": " .. default
 label.Parent = row
 local value = default
+local minV, maxV = min, max -- v37.93: Overwrite Limits (Extra Games tab) can lift these
 local function set(v)
-value = math.clamp(math.floor(v * 100 + 0.5) / 100, min, max)
+value = math.clamp(math.floor(v * 100 + 0.5) / 100, minV, maxV)
 label.Text = name .. ": " .. value
 onChange(value)
 if gsReg then GS.put(gsReg, value) end
@@ -2707,13 +2708,16 @@ holding = true
 tok += 1
 local my = tok
 local rel = MOB.stepRel
-local function pitch() return 0.8 + 0.8 * (value - min) / math.max(1e-6, max - min) end
+local function pitch() return 0.8 + 0.8 * math.clamp((value - min) / math.max(1e-6, max - min), 0, 1) end
 set(value + (idx == 1 and -step or step))
 sfx("click", pitch())
 task.spawn(function()
 task.wait(0.4)
+local k = 0
 while holding and tok == my and b.Parent and MOB.stepRel == rel do
-set(value + (idx == 1 and -step or step))
+k += 1
+local mult = (maxV == math.huge) and math.min(2 ^ math.floor(k / 12), 4096) or 1 -- v37.93: no limit = holding speeds up
+set(value + (idx == 1 and -step or step) * mult)
 sfx("tick", pitch())
 task.wait(0.07)
 end
@@ -2726,6 +2730,13 @@ end
 end)
 end
 local setter = function(v) set(v) end
+if page == MOB.extraGP then -- v37.93: Overwrite Limits hook
+MOB.limHooks = MOB.limHooks or {}
+table.insert(MOB.limHooks, function(off)
+if off then minV, maxV = -math.huge, math.huge else minV, maxV = min, max set(value) end
+end)
+if MOB.limOff then minV, maxV = -math.huge, math.huge end
+end
 pmReg = MOB.PM.reg(page, "s", name, function() return value end, function(v) if type(v) == "number" then set(v) end end, default)
 if gsReg then GS.add(gsReg, function(v) if type(v) == "number" then set(v) end end) end
 return setter
@@ -20500,6 +20511,43 @@ end
 end)
 end)()
 task.wait()
+;(function() -- v37.93 OVERWRITE LIMITS (Extra Games tab): enter the code, then every stepper in the tab has no limit
+pcall(function()
+MOB.limHooks = MOB.limHooks or {}
+MOB.limOff = false
+local CODE = "HHRC"
+local unlocked = false
+local btn
+local function apply(off)
+MOB.limOff = off
+for _, h in ipairs(MOB.limHooks) do pcall(h, off) end
+btn.Text = "Overwrite Limits: " .. (off and "ON (no limits)" or (unlocked and "OFF" or "LOCKED (enter key below)"))
+if MOB.toast then MOB.toast(off and "Limits overwritten: no limits in this tab" or "Limits back to normal", off and Color3.fromRGB(120, 255, 140) or Color3.fromRGB(255, 200, 120)) end
+end
+addGameBanner(MOB.extraGP, "OVERWRITE LIMITS")
+addLabel(MOB.extraGP, "Removes the limit on every slider in this tab (Aura Range, Direct Damage, Swing Delay, Click Delay). Type the key in the box and press Enter to turn it on. How to get key? In the discord at \"Extra Games Overwrite\". After that the button switches it on / off. Hold + or - and it speeds up. Turning it off puts values back inside the normal limits.")
+btn = addAction(MOB.extraGP, "Overwrite Limits: LOCKED (enter key below)", function()
+if not unlocked then
+if MOB.toast then MOB.toast("Enter the key below. How to get key? In the discord at \"Extra Games Overwrite\".", Color3.fromRGB(255, 200, 120)) end
+return
+end
+apply(not MOB.limOff)
+end)
+local box = makeBox(MOB.extraGP, "Enter key, then press Enter")
+box.FocusLost:Connect(function(enter)
+if not enter then return end
+if string.upper((box.Text:gsub("%s", ""))) == CODE then
+unlocked = true
+box.Text = ""
+apply(true)
+else
+box.Text = ""
+if MOB.toast then MOB.toast("Wrong key", Color3.fromRGB(255, 120, 120)) end
+end
+end)
+end)
+end)()
+task.wait()
 ;(function() -- v37.79: DAMAGE AURA, lives in the Extra Games tab (classic Roblox sword mechanics)
 pcall(function()
 local DA = { range = 50, dmg = 25, delay = 0.25, targets = 1, method = 1, token = 0, list = {}, scanAt = 0, remotes = {}, remAt = 0, remTool = nil, set = {}, conns = {}, lunge = false }
@@ -20697,7 +20745,7 @@ mBtn = addAction(MOB.extraGP, "Click Method: " .. METHOD_NAMES[AC.method] .. " (
 AC.method = AC.method % #METHOD_NAMES + 1
 mBtn.Text = "Click Method: " .. METHOD_NAMES[AC.method] .. " (tap to change)"
 end)
-addStepper(MOB.extraGP, "Click Delay (sec)", 0.01, 5, 0.01, AC.delay, function(v) AC.delay = math.max(0.01, v) end)
+addStepper(MOB.extraGP, "Click Delay (sec)", 0.01, 5, 0.01, AC.delay, function(v) AC.delay = MOB.limOff and v or math.max(0.01, v) end)
 addToggle(MOB.extraGP, "Auto Clicker", function()
 stop()
 AC.acc = 0
@@ -21251,6 +21299,9 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.93", {
+"Extra Games tab: new OVERWRITE LIMITS. Type the code in the box and press Enter, then Aura Range, Direct Damage, Swing Delay and Click Delay have no limit (holding + or - speeds up). The button turns it on / off, and turning it off puts everything back inside the normal limits.",
+} },
 { "37.82", {
 "Extra Games tab: new AUTO CLICKER (Mouse click at cursor or Equipped tool, Click Delay down to 0.01s, pauses while your cursor is over the menu).",
 "Extra Games tab: new DAMAGE AURA (classic Roblox sword: touch + lunge + remotes). Aura Range now goes up to 2000 studs and changes in steps of 50.",
