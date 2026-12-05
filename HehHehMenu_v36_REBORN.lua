@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.95", -- << CHANGE THIS to the new version number (e.g. "37.94")
+version = "37.96", -- << CHANGE THIS to the new version number (e.g. "37.97")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -1009,6 +1009,7 @@ p.ScrollBarImageColor3 = ACCENT
 p.ScrollBarThickness = 8
 do local pg = Instance.new("UIGradient") pg.Rotation = 90 pg.Color = ColorSequence.new(Color3.fromRGB(34, 34, 34), Color3.fromRGB(20, 20, 20)) pg.Parent = p end
 p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+p.ScrollingDirection = Enum.ScrollingDirection.Y -- v37.96: no sideways wobble
 p.CanvasSize = UDim2.new()
 p.Visible = false
 p.Parent = body
@@ -1728,6 +1729,8 @@ f.Text = text
 f.TextColor3 = color
 f.TextTransparency = 1
 f.ZIndex = 50
+f.TextTruncate = Enum.TextTruncate.AtEnd -- v37.96: a long notice can no longer run off the screen
+do local tc = Instance.new("UISizeConstraint") tc.MaxSize = Vector2.new(640, 28) tc.Parent = f end
 local pd = Instance.new("UIPadding")
 pd.PaddingLeft = UDim.new(0, 18)
 pd.PaddingRight = UDim.new(0, 12)
@@ -2641,6 +2644,11 @@ tb.ClearTextOnFocus = false
 tb.Font = Enum.Font.Code
 tb.TextSize = 15
 tb.TextColor3 = WHITE
+tb.TextXAlignment = Enum.TextXAlignment.Left -- v37.96: text no longer touches the edge or overlaps the border
+tb.TextTruncate = Enum.TextTruncate.AtEnd
+tb.PlaceholderColor3 = Color3.fromRGB(150, 150, 165)
+tb.ClipsDescendants = true
+do local bp = Instance.new("UIPadding") bp.PaddingLeft = UDim.new(0, 8) bp.PaddingRight = UDim.new(0, 8) bp.Parent = tb end
 tb.Parent = page
 block(tb, 2)
 return tb
@@ -2666,7 +2674,7 @@ row:SetAttribute("S", string.lower(name))
 block(row, 2)
 MOB.bevel(row)
 local label = Instance.new("TextLabel")
-label.Size = UDim2.new(1, -100, 1, 0)
+label.Size = UDim2.new(1, -104, 1, 0) -- v37.96: more room so long names never run under the - button
 label.Position = UDim2.fromOffset(8, 0)
 label.BackgroundTransparency = 1
 label.TextXAlignment = Enum.TextXAlignment.Left
@@ -2674,6 +2682,7 @@ label.Font = FONT
 label.TextSize = 15
 label.TextScaled = true
 label.TextWrapped = true
+label.ClipsDescendants = true
 do
 local tsc = Instance.new("UITextSizeConstraint")
 tsc.MaxTextSize, tsc.MinTextSize = 15, 8
@@ -2740,6 +2749,7 @@ local lifted = false
 MOB.limHooks = MOB.limHooks or {}
 local function refresh()
 local off = MOB.limAll or (isExtra and MOB.limOff) or false
+if page == settingsP and (name == "Menu Size" or name == "Menu Transparency") then off = false end -- v37.96: these two keep their limits so the menu itself can never break
 if off == lifted then return end
 lifted = off
 if off then minV, maxV = -math.huge, math.huge else minV, maxV = min, max set(value) end
@@ -9248,7 +9258,7 @@ addHeader(settingsP, "UNLIMITED")
 addLabel(settingsP, "CAUTION: removes the limit on every slider in the whole menu (every mod, every tab). Type the key in the box and press Enter to turn it on. How to get key? In the discord at \"Extra Games Overwrite\". After that the button switches it on / off. Hold + or - and it speeds up. Turning it off puts everything back inside the normal limits. Crazy values can break mods, kick you or crash the game, so use it carefully.")
 ubtn = addAction(settingsP, "Unlimited Mods: LOCKED (enter key below)", function()
 if not unlocked then
-if MOB.toast then MOB.toast("Enter the key below. How to get key? In the discord at \"Extra Games Overwrite\".", Color3.fromRGB(255, 200, 120)) end
+if MOB.toast then MOB.toast("Key needed. How to get key? In the discord at \"Extra Games Overwrite\".", Color3.fromRGB(255, 200, 120)) end
 return
 end
 uApply(not MOB.limAll)
@@ -20575,7 +20585,7 @@ addGameBanner(MOB.extraGP, "OVERWRITE LIMITS")
 addLabel(MOB.extraGP, "Removes the limit on every slider in this tab (Aura Range, Direct Damage, Swing Delay, Click Delay). Type the key in the box and press Enter to turn it on. How to get key? In the discord at \"Extra Games Overwrite\". After that the button switches it on / off. Hold + or - and it speeds up. Turning it off puts values back inside the normal limits.")
 btn = addAction(MOB.extraGP, "Overwrite Limits: LOCKED (enter key below)", function()
 if not unlocked then
-if MOB.toast then MOB.toast("Enter the key below. How to get key? In the discord at \"Extra Games Overwrite\".", Color3.fromRGB(255, 200, 120)) end
+if MOB.toast then MOB.toast("Key needed. How to get key? In the discord at \"Extra Games Overwrite\".", Color3.fromRGB(255, 200, 120)) end
 return
 end
 apply(not MOB.limOff)
@@ -20699,13 +20709,13 @@ end
 return pick
 end
 local tgtBtn, mthBtn
-tgtBtn = addAction(MOB.extraGP, "Aura Targets: " .. TARGET_NAMES[DA.targets] .. " (tap to change)", function()
+tgtBtn = addAction(MOB.extraGP, "Aura Targets: " .. TARGET_NAMES[DA.targets] .. " (tap)", function()
 DA.targets = DA.targets % #TARGET_NAMES + 1
-tgtBtn.Text = "Aura Targets: " .. TARGET_NAMES[DA.targets] .. " (tap to change)"
+tgtBtn.Text = "Aura Targets: " .. TARGET_NAMES[DA.targets] .. " (tap)"
 end)
-mthBtn = addAction(MOB.extraGP, "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap to change)", function()
+mthBtn = addAction(MOB.extraGP, "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap)", function()
 DA.method = DA.method % #METHOD_NAMES + 1
-mthBtn.Text = "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap to change)"
+mthBtn.Text = "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap)"
 end)
 addToggle(MOB.extraGP, "Aura: Skip my Roblox friends", function() DA.skipFriends = true store.set("daSkipFriends", true) DA.scanAt = 0 end, function() DA.skipFriends = false store.set("daSkipFriends", false) DA.scanAt = 0 end)
 do
@@ -20826,9 +20836,9 @@ table.insert(shutdownHooks, stop)
 addGameBanner(MOB.extraGP, "AUTO CLICKER")
 addLabel(MOB.extraGP, "Clicks automatically while switched on. Click Delay goes down to 0.01s. It runs off Heartbeat with a time accumulator, so at 0.01s it sends extra clicks on frames that are longer than 0.01s (up to 8 per frame). Mouse click mode clicks wherever your cursor is (it pauses while the cursor is over this menu). Equipped tool mode just activates the tool you are holding. The game itself may still ignore clicks that come faster than it allows.")
 local mBtn
-mBtn = addAction(MOB.extraGP, "Click Method: " .. METHOD_NAMES[AC.method] .. " (tap to change)", function()
+mBtn = addAction(MOB.extraGP, "Click Method: " .. METHOD_NAMES[AC.method] .. " (tap)", function()
 AC.method = AC.method % #METHOD_NAMES + 1
-mBtn.Text = "Click Method: " .. METHOD_NAMES[AC.method] .. " (tap to change)"
+mBtn.Text = "Click Method: " .. METHOD_NAMES[AC.method] .. " (tap)"
 end)
 addStepper(MOB.extraGP, "Click Delay (sec)", 0.01, 5, 0.01, AC.delay, function(v) AC.delay = MOB.limOff and v or math.max(0.01, v) end)
 addToggle(MOB.extraGP, "Auto Clicker", function()
@@ -21384,6 +21394,12 @@ end
 local page = MOB.logP
 if not page then return end
 local LOG = {
+{ "37.96", {
+"UI fixes: text boxes now have padding, left-aligned text and a clipped, truncated placeholder (no more text touching or overlapping the border).",
+"Long notices (toasts) are capped in width and truncated instead of running off the screen.",
+"Sliders: more room between the name and the - button so long names and big numbers never overlap it. Pages only scroll up and down (no sideways wobble).",
+"Extra Games: shorter button texts so they no longer shrink or overlap. Menu Size and Menu Transparency keep their limits even with Unlimited on, so the menu itself can never break.",
+} },
 { "37.93", {
 "Keys are now saved: after you enter HHRC or HHRC_CAUTION once, they stay unlocked (and keep their on / off state) every time you run the menu.",
 "Damage Aura: new Skip my Roblox friends toggle and a skip list box (names, comma separated). Anyone on it is never hit.",
