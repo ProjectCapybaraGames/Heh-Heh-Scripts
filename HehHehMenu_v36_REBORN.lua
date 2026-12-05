@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "37.94", -- << CHANGE THIS to the new version number (e.g. "37.94")
+version = "37.95", -- << CHANGE THIS to the new version number (e.g. "37.94")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v36_REBORN.lua",
@@ -170,6 +170,10 @@ burst = function(cf, dur, fn) if fn then task.spawn(fn) end end, -- real body vi
 near = function(sec) end, -- pull the real body next to the clone for sec seconds (restores part ownership)
 }
 local MOB = { held = {}, btns = {}, add = function() end, show = function() end, searchOn = false }
+MOB.limAllKey = store.get("hhLimAllKey", false) == true -- v37.93: keys are saved, so you never type them again
+MOB.limExtraKey = store.get("hhLimExtraKey", false) == true
+MOB.limAll = MOB.limAllKey and store.get("hhLimAllOn", false) == true
+MOB.limOff = MOB.limExtraKey and store.get("hhLimExtraOn", false) == true
 MOB.TS = game:GetService("TweenService")
 MOB.USE_GETHUI = true -- true: put the menu in the executor's hidden GUI folder (games can't delete it). false: PlayerGui.
 
@@ -9231,13 +9235,14 @@ end)
 do -- v37.93 UNLIMITED (Settings tab): enter the key, then every slider in the whole menu has no limit
 MOB.limHooks = MOB.limHooks or {}
 local KEY = "HHRC_CAUTION"
-local unlocked = false
+local unlocked = MOB.limAllKey
 local ubtn
-local function uApply(on)
+local function uApply(on, quiet)
 MOB.limAll = on
+store.set("hhLimAllOn", on)
 for _, h in ipairs(MOB.limHooks) do pcall(h) end
 ubtn.Text = "Unlimited Mods: " .. (on and "ON (no limits anywhere)" or (unlocked and "OFF" or "LOCKED (enter key below)"))
-if MOB.toast then MOB.toast(on and "CAUTION: every mod is unlimited now" or "Limits back to normal", on and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(255, 200, 120)) end
+if not quiet and MOB.toast then MOB.toast(on and "CAUTION: every mod is unlimited now" or "Limits back to normal", on and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(255, 200, 120)) end
 end
 addHeader(settingsP, "UNLIMITED")
 addLabel(settingsP, "CAUTION: removes the limit on every slider in the whole menu (every mod, every tab). Type the key in the box and press Enter to turn it on. How to get key? In the discord at \"Extra Games Overwrite\". After that the button switches it on / off. Hold + or - and it speeds up. Turning it off puts everything back inside the normal limits. Crazy values can break mods, kick you or crash the game, so use it carefully.")
@@ -9249,10 +9254,13 @@ end
 uApply(not MOB.limAll)
 end)
 local ubox = makeBox(settingsP, "Enter key, then press Enter")
+if unlocked then uApply(MOB.limAll, true) end -- v37.93: restore the saved state (button text)
 ubox.FocusLost:Connect(function(enter)
 if not enter then return end
 if (ubox.Text:gsub("%s", "")) == KEY then
 unlocked = true
+MOB.limAllKey = true
+store.set("hhLimAllKey", true) -- v37.93: key saved
 ubox.Text = ""
 uApply(true)
 else
@@ -20553,15 +20561,15 @@ task.wait()
 ;(function() -- v37.93 OVERWRITE LIMITS (Extra Games tab): enter the code, then every stepper in the tab has no limit
 pcall(function()
 MOB.limHooks = MOB.limHooks or {}
-MOB.limOff = false
 local CODE = "HHRC"
-local unlocked = false
+local unlocked = MOB.limExtraKey
 local btn
-local function apply(off)
+local function apply(off, quiet)
 MOB.limOff = off
+store.set("hhLimExtraOn", off)
 for _, h in ipairs(MOB.limHooks) do pcall(h, off) end
 btn.Text = "Overwrite Limits: " .. (off and "ON (no limits)" or (unlocked and "OFF" or "LOCKED (enter key below)"))
-if MOB.toast then MOB.toast(off and "Limits overwritten: no limits in this tab" or "Limits back to normal", off and Color3.fromRGB(120, 255, 140) or Color3.fromRGB(255, 200, 120)) end
+if not quiet and MOB.toast then MOB.toast(off and "Limits overwritten: no limits in this tab" or "Limits back to normal", off and Color3.fromRGB(120, 255, 140) or Color3.fromRGB(255, 200, 120)) end
 end
 addGameBanner(MOB.extraGP, "OVERWRITE LIMITS")
 addLabel(MOB.extraGP, "Removes the limit on every slider in this tab (Aura Range, Direct Damage, Swing Delay, Click Delay). Type the key in the box and press Enter to turn it on. How to get key? In the discord at \"Extra Games Overwrite\". After that the button switches it on / off. Hold + or - and it speeds up. Turning it off puts values back inside the normal limits.")
@@ -20572,11 +20580,14 @@ return
 end
 apply(not MOB.limOff)
 end)
+if unlocked then apply(MOB.limOff, true) end -- v37.93: restore the saved state (button text)
 local box = makeBox(MOB.extraGP, "Enter key, then press Enter")
 box.FocusLost:Connect(function(enter)
 if not enter then return end
 if string.upper((box.Text:gsub("%s", ""))) == CODE then
 unlocked = true
+MOB.limExtraKey = true
+store.set("hhLimExtraKey", true) -- v37.93: key saved
 box.Text = ""
 apply(true)
 else
@@ -20595,6 +20606,27 @@ local METHOD_NAMES = { "Classic Sword (touch + lunge + remotes)", "Classic Sword
 local ftiD = getfenv().firetouchinterest
 addGameBanner(MOB.extraGP, "DAMAGE AURA")
 addLabel(MOB.extraGP, "Works like the classic Roblox Sword. That sword has no damage remote: the server damages whoever the Handle touches, and a second click within 0.2s is the lunge (30 damage instead of 10). The aura equips your sword, double-swings it, and fires the Handle's touch on every target in range (needs firetouchinterest). The first method also fires any RemoteEvent inside the sword (or in ReplicatedStorage named like Sword / Slash / Swing / Hit / Damage / Attack) with the target, which helps on custom swords, but each game expects its own arguments so it can miss. Direct damage only changes things on your client.")
+DA.skipFriends = store.get("daSkipFriends", false) == true -- v37.93: skip list
+DA.skipNames = {}
+DA.friendC = {}
+local function loadSkipNames(txt)
+DA.skipNames = {}
+for n in string.gmatch(string.lower(txt or ""), "[^,;%s]+") do DA.skipNames[n] = true end
+end
+loadSkipNames(store.get("daSkipNames", ""))
+local function skipPlayer(pl)
+if DA.skipNames[string.lower(pl.Name)] or DA.skipNames[string.lower(pl.DisplayName)] then return true end
+if DA.skipFriends then
+local f = DA.friendC[pl.UserId]
+if f == nil then
+local ok, res = pcall(function() return player:IsFriendsWith(pl.UserId) end)
+f = ok and res == true
+DA.friendC[pl.UserId] = f
+end
+return f
+end
+return false
+end
 local function rescan() -- v37.79: cheap rebuild from the tracked Humanoid set (no more full workspace scans, which made flying stutter)
 local out = {}
 local me = player.Character
@@ -20602,8 +20634,10 @@ for d in pairs(DA.set) do
 local m = d.Parent
 if m and m ~= me and d.Health > 0 and m:IsA("Model") then
 local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+local pl = Players:GetPlayerFromCharacter(m)
+if pl and skipPlayer(pl) then root = nil end -- v37.93: friends / names on the skip list are never hit
 if root then
-table.insert(out, { hum = d, root = root, model = m, isPlayer = Players:GetPlayerFromCharacter(m) ~= nil })
+table.insert(out, { hum = d, root = root, model = m, isPlayer = pl ~= nil })
 end
 elseif not m then
 DA.set[d] = nil
@@ -20673,6 +20707,18 @@ mthBtn = addAction(MOB.extraGP, "Aura Method: " .. METHOD_NAMES[DA.method] .. " 
 DA.method = DA.method % #METHOD_NAMES + 1
 mthBtn.Text = "Aura Method: " .. METHOD_NAMES[DA.method] .. " (tap to change)"
 end)
+addToggle(MOB.extraGP, "Aura: Skip my Roblox friends", function() DA.skipFriends = true store.set("daSkipFriends", true) DA.scanAt = 0 end, function() DA.skipFriends = false store.set("daSkipFriends", false) DA.scanAt = 0 end)
+do
+local sb = makeBox(MOB.extraGP, "Aura skip list: names, comma separated, Enter")
+sb.Text = store.get("daSkipNames", "")
+sb.FocusLost:Connect(function(enter)
+if not enter then return end
+loadSkipNames(sb.Text)
+store.set("daSkipNames", sb.Text)
+DA.scanAt = 0
+if MOB.toast then MOB.toast("Aura skip list saved", Color3.fromRGB(120, 255, 140)) end
+end)
+end
 addStepper(MOB.extraGP, "Aura Range (studs)", 50, 2000, 50, DA.range, function(v) DA.range = v end)
 addStepper(MOB.extraGP, "Direct Damage Per Hit", 1, 100, 1, DA.dmg, function(v) DA.dmg = v end)
 addStepper(MOB.extraGP, "Swing Delay (sec)", 0.1, 1, 0.05, DA.delay, function(v) DA.delay = v end)
@@ -21339,6 +21385,8 @@ local page = MOB.logP
 if not page then return end
 local LOG = {
 { "37.93", {
+"Keys are now saved: after you enter HHRC or HHRC_CAUTION once, they stay unlocked (and keep their on / off state) every time you run the menu.",
+"Damage Aura: new Skip my Roblox friends toggle and a skip list box (names, comma separated). Anyone on it is never hit.",
 "Settings tab: new UNLIMITED section. Enter the key and every slider in the whole menu (every mod, every tab) has no limit. Turning it off puts everything back inside the normal limits.",
 "Extra Games tab: new OVERWRITE LIMITS. Type the code in the box and press Enter, then Aura Range, Direct Damage, Swing Delay and Click Delay have no limit (holding + or - speeds up). The button turns it on / off, and turning it off puts everything back inside the normal limits.",
 } },
