@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.06", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.07", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -6863,6 +6863,21 @@ end)
 do
 local OR = { dist = 15, speed = 2, range = 80, max = 60, height = 0, mode = 1, tilt = 0, wobble = 0, spin = 0, trails = false, glow = false, dir = 1, follow = false, auto = false, autoAt = 0, boom = false, boomDist = 22, boomSpeed = 0.6, burstT = -99, boomMode = 1, breathe = false, rainbow = false, overdrive = false, freeze = false, turbo = false, mouseC = false, barT = -99, barAuto = false, barAt = 0, ph = 0 }
 local ORBIT_MODE_COUNT = 58
+local OPX = { lastMode = 0, lastBoost = 0, cubeE = {}, cubeV = {}, N = 0, order = {}, used = {} } -- v40.07: shared data (cube modes, throttles, fixed slots)
+function OPX.build(N) -- order in which slots get filled: bit-reversed, so ANY number of parts is spread evenly around the shape
+local bits = 0
+while 2 ^ bits < N do bits += 1 end
+local list = {}
+for sl = 1, N do
+local x, r = sl - 1, 0
+for _ = 1, bits do r = r * 2 + x % 2 x = x // 2 end
+list[sl] = { sl, r }
+end
+table.sort(list, function(a, b) return a[2] < b[2] end)
+OPX.order = {}
+for k, v in ipairs(list) do OPX.order[k] = v[1] end
+OPX.N = N
+end
 local orbiting = {}
 local inOrbit = {}
 local ignoreUntil = {} -- launched parts are not re-grabbed for a few seconds
@@ -6953,7 +6968,7 @@ al.Mode = Enum.PositionAlignmentMode.OneAttachment
 al.Attachment0 = att
 al.ApplyAtCenterOfMass = true
 al.MaxForce = math.huge
-al.MaxVelocity = 450 -- v35.1: capped so far parts fly in smoothly instead of teleport-flinging
+al.MaxVelocity = 320 -- v40.07: was 450, new parts no longer streak across the whole shape -- v35.1: capped so far parts fly in smoothly instead of teleport-flinging
 al.Responsiveness = 80 -- v40.05: stiffer = less lag behind the target
 al.RigidityEnabled = false
 al.Position = root.Position
@@ -6974,11 +6989,19 @@ params.FilterDescendantsInstances = { activeChar(), player.Character }
 params.MaxParts = math.clamp(OR.max * 8, 500, 2000) -- v40.05b: with a high Max Parts the 500-part cap could return only anchored map parts
 local found = workspace:GetPartBoundsInRadius(r.Position, OR.range * (OR.turbo and 2 or 1), params)
 local grabbed, cap = 0, (OR.turbo and 24 or 10) -- v40.05: only a few new parts per scan, so adding lots of parts never causes a frame spike
+local cand, seen, nowc = {}, {}, os.clock() -- v40.07: collect loose parts, grab the NEAREST first (far parts used to fly in across the whole map)
 for _, p in ipairs(found) do
-if #orbiting >= OR.max or grabbed >= cap then break end
 local root = p.AssemblyRootPart
-if root and not root.Anchored and not inOrbit[root] and (ignoreUntil[root] or 0) < os.clock() and not inHumanoidModel(root) then
-grab(root)
+if root and not seen[root] and not root.Anchored and not inOrbit[root] and (ignoreUntil[root] or 0) < nowc then
+seen[root] = true
+cand[#cand + 1] = { root, (root.Position - r.Position).Magnitude }
+end
+end
+table.sort(cand, function(a, b) return a[2] < b[2] end)
+for _, c in ipairs(cand) do
+if #orbiting >= OR.max or grabbed >= cap then break end
+if not inHumanoidModel(c[1]) then
+grab(c[1])
 grabbed += 1
 end
 end
@@ -7007,7 +7030,7 @@ end)
 pcall(function() player.MaximumSimulationRadius = 1e9 end)
 end
 local lastN, shownN = 0, -1
-local OPX = { lastMode = 0, lastBoost = 0, cubeE = {}, cubeV = {} } -- v40.05b: shared data for the cube modes + throttles
+OPX.cubeE, OPX.cubeV = {}, {}
 for a = 0, 7 do
 OPX.cubeV[a] = Vector3.new(bit32.band(a, 1) * 2 - 1, bit32.band(a, 2) - 1, bit32.band(a, 4) / 2 - 1)
 end
@@ -7057,12 +7080,32 @@ scan()
 for q, tm in pairs(ignoreUntil) do if (not q.Parent) or tm < os.clock() - 5 then ignoreUntil[q] = nil end end -- v35.1: stop the ignore list growing forever
 end
 if shownN ~= #orbiting then shownN = #orbiting countLbl.Text = "Orbiting: " .. shownN .. " parts" end -- v35.1: counter now also drops to 0 when parts vanish
-local n = #orbiting
-local restruct = n ~= lastN or OR.mode ~= OPX.lastMode -- v40.05: part count OR mode changed, every slot moved: glide instead of snap
+local live = #orbiting
+local n = math.max(1, math.floor(OR.max)) -- v40.07: the shape is laid out for Max Parts slots and never depends on how many parts are alive right now
+local restruct = n ~= lastN or OR.mode ~= OPX.lastMode -- Max Parts or mode changed: glide instead of snap
 lastN = n
 OPX.lastMode = OR.mode
-local decay = math.exp(-dt * 7)
-if n == 0 then return end
+local decay = math.exp(-dt * 4)
+if live == 0 then return end
+if OPX.N ~= n then OPX.build(n) end
+do -- v40.07 FIXED SLOTS: a part keeps its slot until it leaves; new parts take the next free slot in spread-out order
+local used = OPX.used
+table.clear(used)
+for _, e in ipairs(orbiting) do
+local sl = e.slot
+if sl and sl <= n and not used[sl] then used[sl] = true else e.slot = nil end
+end
+for _, e in ipairs(orbiting) do
+if not e.slot then
+local got
+for k = 1, n do
+local sl = OPX.order[k]
+if not used[sl] then got = sl break end
+end
+if got then used[got] = true e.slot = got else e.giveUp = true end
+end
+end
+end
 if OR.auto and os.clock() > OR.autoAt then
 OR.autoAt = os.clock() + 7
 OR.mode = OR.mode % ORBIT_MODE_COUNT + 1
@@ -7091,7 +7134,8 @@ local rgt = Vector3.new(-fwd.Z, 0, fwd.X) -- fwd rotated 90 degrees, flat
 local mode = OR.mode
 local lagging = false
 local lagLim = 15 + OR.speed * OR.dist * 0.15
-for i, e in ipairs(orbiting) do
+for idx, e in ipairs(orbiting) do
+local i = e.slot or idx -- v40.07: stable slot instead of list position
 local f = (i - 1) / n -- 0..1 position in the ring
 local a = t + f * 2 * math.pi
 local pos
@@ -7510,7 +7554,7 @@ if e.tgt and (e.part.Position - e.tgt).Magnitude > lagLim then e.lagT = (e.lagT 
 if e.lagT > 0.4 then lagging = true end
 if e.lagT > 20 then e.giveUp = true end
 e.tgt = pos
-local wT, wG = (OR.trails and i <= 80) or false, (OR.glow and i <= 30) or false
+local wT, wG = (OR.trails and idx <= 80) or false, (OR.glow and idx <= 30) or false
 if wT ~= (e.trail ~= nil) or wG ~= (e.hl ~= nil) then setFx(e, wT, wG) end
 end
 if lagging and os.clock() - OPX.lastBoost > 0.5 then OPX.lastBoost = os.clock() GhostAPI.near(3) orbitSimBoost() end -- v40.05b: was every frame
@@ -22830,7 +22874,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.05")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.07")
+addLabel(page, "V40.07: Part Orbit now uses FIXED SLOTS. Every part keeps its own spot in the shape, so adding or losing parts no longer moves the other parts at all (before, every part was renumbered each time the count changed and the whole ring shuffled). New parts take the emptiest free slot, nearest parts are grabbed first, and new parts fly in a little slower.")
 addLabel(page, "V40.05: Part Orbit is now smooth no matter how many parts join or leave (parts glide to their new slots instead of snapping), grabbing is spread out so it no longer spikes, orbit runs before physics each frame, 30 new orbit modes were added (29-58): Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies, Solar System, Fireworks, Wormhole, Sweeping Wall, Chain Whip, Ferris Wheel, Stacked Rings, Kraken, Spirograph, Trefoil Knot, Cube Edges, Pulsar, Lightning Storm, Whirlpool, Mobius Strip, Spike Urchin, Giant Sword, Planet & Moons, Tesseract, Aurora. Many-part fixes: changing mode now glides, glow/trails are capped (Roblox only draws ~31 highlights), huge welded assemblies are skipped, the physics-range boost is throttled, and scanning finds parts faster.")
 addLabel(page, "BOUNDLESS is here. It keeps everything BOUNDLESS had and pushes every part of the menu further: a brand new infinity logo, a rebuilt loading screen, a living window border, new sounds and a bigger open animation.")
 addLabel(page, "Loading screen: an infinity ribbon orbits the new logo inside spinning diamond frames, light beams drift across a parallax starfield, the BOUNDLESS stamp shimmers, and riser + chime sounds play on the intro.")
