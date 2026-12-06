@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.05", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.06", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -6862,7 +6862,7 @@ if h then h.Sit = true end
 end)
 do
 local OR = { dist = 15, speed = 2, range = 80, max = 60, height = 0, mode = 1, tilt = 0, wobble = 0, spin = 0, trails = false, glow = false, dir = 1, follow = false, auto = false, autoAt = 0, boom = false, boomDist = 22, boomSpeed = 0.6, burstT = -99, boomMode = 1, breathe = false, rainbow = false, overdrive = false, freeze = false, turbo = false, mouseC = false, barT = -99, barAuto = false, barAt = 0, ph = 0 }
-local ORBIT_MODE_COUNT = 38
+local ORBIT_MODE_COUNT = 58
 local orbiting = {}
 local inOrbit = {}
 local ignoreUntil = {} -- launched parts are not re-grabbed for a few seconds
@@ -6905,8 +6905,8 @@ e.part.AssemblyAngularVelocity = Vector3.zero
 end)
 end
 end
-local function setFx(e)
-if OR.trails and not e.trail and e.part.Parent then
+local function setFx(e, wT, wG) -- v40.05b: wT/wG = this part is allowed a trail / glow (capped so hundreds of parts do not choke the renderer)
+if wT and not e.trail and e.part.Parent then
 local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
 a0.Name, a1.Name = "HH_OTa0", "HH_OTa1"
 a0.Position, a1.Position = Vector3.new(0, 0.4, 0), Vector3.new(0, -0.4, 0)
@@ -6922,11 +6922,11 @@ tr.Color = ColorSequence.new(Color3.fromHSV(hue, 0.8, 1), Color3.fromHSV((hue + 
 tr.Transparency = NumberSequence.new(0.2, 1)
 tr.Parent = e.part
 e.trail = { a0, a1, tr }
-elseif not OR.trails and e.trail then
+elseif not wT and e.trail then
 for _, o in ipairs(e.trail) do o:Destroy() end
 e.trail = nil
 end
-if OR.glow and not e.hl and e.part.Parent then
+if wG and not e.hl and e.part.Parent then
 local hl = Instance.new("Highlight")
 hl.Name = "HH_OHl"
 hl.FillColor = Color3.fromRGB(120, 200, 255)
@@ -6936,12 +6936,14 @@ hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 hl.Adornee = e.part
 hl.Parent = e.part
 e.hl = hl
-elseif not OR.glow and e.hl then
+elseif not wG and e.hl then
 e.hl:Destroy()
 e.hl = nil
 end
 end
 local function grab(root)
+local okC, conn = pcall(function() return root:GetConnectedParts(true) end) -- v40.05b: huge welded assemblies (whole buildings) are skipped, they froze the game and never follow properly
+if okC and #conn > 60 then ignoreUntil[root] = os.clock() + 15 return end
 local att = Instance.new("Attachment")
 att.Name = "HH_OrbitAtt"
 att.Parent = root
@@ -6969,8 +6971,9 @@ local function scan()
 local r = getRoot()
 if not r then return end
 params.FilterDescendantsInstances = { activeChar(), player.Character }
+params.MaxParts = math.clamp(OR.max * 8, 500, 2000) -- v40.05b: with a high Max Parts the 500-part cap could return only anchored map parts
 local found = workspace:GetPartBoundsInRadius(r.Position, OR.range * (OR.turbo and 2 or 1), params)
-local grabbed, cap = 0, (OR.turbo and 16 or 6) -- v40.05: only a few new parts per scan, so adding lots of parts never causes a frame spike
+local grabbed, cap = 0, (OR.turbo and 24 or 10) -- v40.05: only a few new parts per scan, so adding lots of parts never causes a frame spike
 for _, p in ipairs(found) do
 if #orbiting >= OR.max or grabbed >= cap then break end
 local root = p.AssemblyRootPart
@@ -7004,6 +7007,16 @@ end)
 pcall(function() player.MaximumSimulationRadius = 1e9 end)
 end
 local lastN, shownN = 0, -1
+local OPX = { lastMode = 0, lastBoost = 0, cubeE = {}, cubeV = {} } -- v40.05b: shared data for the cube modes + throttles
+for a = 0, 7 do
+OPX.cubeV[a] = Vector3.new(bit32.band(a, 1) * 2 - 1, bit32.band(a, 2) - 1, bit32.band(a, 4) / 2 - 1)
+end
+for a = 0, 7 do
+for _, m in ipairs({ 1, 2, 4 }) do
+local b = bit32.bxor(a, m)
+if b > a then table.insert(OPX.cubeE, { OPX.cubeV[a], OPX.cubeV[b] }) end
+end
+end
 local function step(dt)
 dt = math.min(dt, 0.1) -- v40.05: a lag spike no longer makes the whole ring jump
 local r = getRoot()
@@ -7038,15 +7051,16 @@ release(e)
 table.remove(orbiting, i)
 end
 end
-if scanAcc >= (OR.turbo and 0.15 or 0.5) then
+if scanAcc >= (OR.turbo and 0.12 or 0.3) then
 scanAcc = 0
 scan()
 for q, tm in pairs(ignoreUntil) do if (not q.Parent) or tm < os.clock() - 5 then ignoreUntil[q] = nil end end -- v35.1: stop the ignore list growing forever
 end
 if shownN ~= #orbiting then shownN = #orbiting countLbl.Text = "Orbiting: " .. shownN .. " parts" end -- v35.1: counter now also drops to 0 when parts vanish
 local n = #orbiting
-local restruct = n ~= lastN -- v40.05: part count changed, every slot moved: glide instead of snap
+local restruct = n ~= lastN or OR.mode ~= OPX.lastMode -- v40.05: part count OR mode changed, every slot moved: glide instead of snap
 lastN = n
+OPX.lastMode = OR.mode
 local decay = math.exp(-dt * 7)
 if n == 0 then return end
 if OR.auto and os.clock() > OR.autoAt then
@@ -7272,6 +7286,143 @@ local rr = D * 0.9 * ((i // 2) / m2) ^ 0.7 + 1
 local ang = t * 1.6 - rr * 0.18 + ((i // 2) % 2) * 3.1416
 local gc = Vector3.new(math.cos(t * 0.4 + g * 3.1416), math.sin(t * 0.8 + g * 3.1416) * 0.25, math.sin(t * 0.4 + g * 3.1416)) * D * 0.9
 pos = center + gc + Vector3.new(math.cos(ang) * rr, math.sin(ang * 3) * 0.8, math.sin(ang) * rr)
+elseif mode == 39 then -- Solar System: a buzzing sun with seven planet belts moving at real-ish speeds
+if i % 8 == 0 then
+local s1 = i * 12.9898
+pos = center + Vector3.new(math.sin(t * 2 + s1), math.sin(t * 1.7 + s1 * 2), math.cos(t * 2.2 + s1)) * D * 0.18
+else
+local k = i % 7
+local rr = D * (0.3 + 0.2 * k)
+local ang = t * (2.2 / (0.6 + k * 0.5)) + i * 2.399963
+pos = center + Vector3.new(math.cos(ang) * rr, math.sin(ang * 0.5 + k) * D * 0.03 * k, math.sin(ang) * rr)
+end
+elseif mode == 40 then -- Fireworks: five rockets climb, then burst into huge falling spheres
+local g = i % 5
+local p5 = (t * 0.2 + g / 5) % 1
+local ga = g * 1.2566
+local ox, oz = math.cos(ga) * D * 0.5, math.sin(ga) * D * 0.5
+if p5 < 0.4 then
+local u = p5 / 0.4
+pos = center + Vector3.new(ox * u, u * D * 1.6, oz * u)
+else
+local q = (p5 - 0.4) / 0.6
+local d5 = i // 5
+local y = 1 - 2 * (d5 + 0.5) / math.max(1, math.ceil(n / 5))
+local rad = math.sqrt(math.max(0, 1 - y * y))
+local th = d5 * 2.399963
+pos = center + Vector3.new(ox, D * 1.6, oz) + Vector3.new(math.cos(th) * rad, y, math.sin(th) * rad) * (D * 0.9 * math.sqrt(q)) - Vector3.new(0, q * q * D * 0.8, 0)
+end
+elseif mode == 41 then -- Wormhole: a twisting four-strand funnel that narrows away from you
+local u = (f + t * 0.04) % 1
+local rr = D * (0.15 + 1.3 * (1 - u) ^ 2)
+local ang = u * 14 + t * 1.5 + (i % 4) * 1.5708
+pos = center + fwd * (u * D * 3.2) + rgt * (math.cos(ang) * rr) + Vector3.yAxis * (math.sin(ang) * rr)
+elseif mode == 42 then -- Sweeping Wall: a solid wall of parts sweeps side to side in front of you
+local side = math.max(1, math.ceil(math.sqrt(n)))
+local gx, gy = (i - 1) % side, (i - 1) // side
+local x = (gx / math.max(1, side - 1) * 2 - 1) * D * 0.9
+local y = (gy / math.max(1, side - 1)) * D * 1.2 - D * 0.2
+pos = center + fwd * (D * 0.9 + math.sin(t * 0.5 + 1.57) * D * 0.4) + rgt * (x + math.sin(t * 0.5) * D * 1.2) + Vector3.new(0, y, 0)
+elseif mode == 43 then -- Chain Whip: one long whip cracks in a wave
+local wa = math.sin(t * 1.2 - f * 2.5) * 1.2
+local ln = f * D * 2.2
+pos = center + fwd * (math.cos(wa) * ln) + rgt * (math.sin(wa) * ln) + Vector3.new(0, math.sin(t * 0.9 - f * 2) * D * 0.3 * f + 1, 0)
+elseif mode == 44 then -- Ferris Wheel: a huge wheel with spokes turns in front of you
+local hub = center + fwd * (D * 0.6) + Vector3.new(0, D * 0.9, 0)
+if i % 3 == 0 then
+local sp = (i // 3) % 6
+local rr = D * (((i // 18) + 0.5) / math.max(1, math.ceil(n / 18)))
+local wa = t + sp * 1.0472
+pos = hub + rgt * (math.cos(wa) * rr) + Vector3.yAxis * (math.sin(wa) * rr)
+else
+pos = hub + rgt * (math.cos(a + t) * D) + Vector3.yAxis * (math.sin(a + t) * D)
+end
+elseif mode == 45 then -- Stacked Rings: five rings, each spinning the opposite way to its neighbour
+local k = i % 5
+local rr = D * (1.15 - math.abs(k - 2) * 0.25)
+local ang = t * (k % 2 == 0 and 1 or -1) * (1 + k * 0.3) + (i // 5) / math.max(1, math.ceil(n / 5)) * 6.283
+pos = center + Vector3.new(math.cos(ang) * rr, (k - 2) * D * 0.35, math.sin(ang) * rr)
+elseif mode == 46 then -- Kraken: six tentacles writhe up from below you
+local k = i % 6
+local u = (i // 6 + 0.5) / math.max(1, math.ceil(n / 6))
+local base = k * 1.0472 + math.sin(t * 0.8 - u * 3 + k) * 0.6 + t * 0.1
+local rr = D * 0.3 + u * D * 1.3
+pos = center + Vector3.new(math.cos(base) * rr, -D * 0.3 + u * u * D * 1.2 + math.sin(t * 2 - u * 5 + k) * D * 0.2 * u, math.sin(base) * rr)
+elseif mode == 47 then -- Spirograph: a hypotrochoid flower that turns slowly
+local th = f * 43.98
+local R0, r0, d0 = D, D * 0.35, D * 0.5
+local x = (R0 - r0) * math.cos(th) + d0 * math.cos((R0 - r0) / r0 * th)
+local z = (R0 - r0) * math.sin(th) - d0 * math.sin((R0 - r0) / r0 * th)
+pos = center + CFrame.Angles(0, t * 0.3, 0):VectorToWorldSpace(Vector3.new(x, math.sin(th * 3) * D * 0.1, z)) * 0.8
+elseif mode == 48 then -- Trefoil Knot: a tumbling 3D knot
+local ph = f * 6.283
+local q = 2 + math.cos(3 * ph)
+pos = center + CFrame.Angles(t * 0.4, t * 0.3, 0):VectorToWorldSpace(Vector3.new(q * math.cos(2 * ph), math.sin(3 * ph) * 1.2, q * math.sin(2 * ph)) * (D / 3))
+elseif mode == 49 then -- Cube Edges: the 12 edges of a big tumbling cube
+local ed = OPX.cubeE[i % 12 + 1]
+local u = math.min(1, ((i // 12) + 0.5) / math.max(1, math.ceil(n / 12)))
+pos = center + CFrame.Angles(t * 0.5, t * 0.7, t * 0.3):VectorToWorldSpace(ed[1]:Lerp(ed[2], u)) * (D * 0.7)
+elseif mode == 50 then -- Pulsar: two beams of parts shoot out of a tilted, spinning axis
+local u = (f * 3 + t * 0.2) % 1
+local side = (i % 2 == 0) and 1 or -1
+local pc = CFrame.Angles(0, t * 0.5, 0.6)
+pos = center + pc:VectorToWorldSpace(Vector3.yAxis * (side * u * D * 2.2) + Vector3.new(math.cos(i * 2.4), 0, math.sin(i * 2.4)) * (u * D * 0.12))
+elseif mode == 51 then -- Lightning Storm: four crackling bolts orbit you, striking down from the sky
+local g = i % 4
+local kk = ((i // 4) + 0.5) / math.max(1, math.ceil(n / 4))
+local ba = t * 0.5 + g * 1.5708
+local jag = math.sin(kk * 17 + t * 6 + g * 3) * D * 0.15
+pos = center + Vector3.new(math.cos(ba) * D + jag, D * 2 * (1 - kk) - D * 0.2, math.sin(ba) * D + jag * 0.7)
+elseif mode == 52 then -- Whirlpool: three spiral arms drain down into a point below you
+local u = (f + t * 0.06) % 1
+local rr = D * 1.6 * (1 - u) + 1.5
+local ang = u * 12 + t * 1.5 + (i % 3) * 2.094
+pos = center + Vector3.new(math.cos(ang) * rr, D * 0.2 - u * D * 0.9, math.sin(ang) * rr)
+elseif mode == 53 then -- Mobius Strip: a half-twisted band that rolls around you
+local u = f * 6.283 + t * 0.5
+local v = ((i % 3) - 1) * 0.5
+local rr = D * (1 + v * math.cos(u / 2) * 0.6)
+pos = center + Vector3.new(math.cos(u) * rr, v * math.sin(u / 2) * D * 0.6, math.sin(u) * rr) * 0.9
+elseif mode == 54 then -- Spike Urchin: spikes of parts that pulse in and out
+local k = i % 3
+local d3 = i // 3
+local y = 1 - 2 * (d3 + 0.5) / math.max(1, math.ceil(n / 3))
+local rad = math.sqrt(math.max(0, 1 - y * y))
+local th = d3 * 2.399963 + t * 0.4
+pos = center + Vector3.new(math.cos(th) * rad, y, math.sin(th) * rad) * (D * (0.35 + 0.4 * k) * (1 + 0.3 * math.sin(t * 2 + d3)))
+elseif mode == 55 then -- Giant Sword: blade, guard and hilt, turning around you and bobbing
+local lx, ly = 0, 0
+if f < 0.6 then
+ly = f / 0.6 * D * 1.6
+elseif f < 0.75 then
+lx = ((f - 0.6) / 0.15 * 2 - 1) * D * 0.4
+else
+ly = -(f - 0.75) / 0.25 * D * 0.4
+end
+pos = center + CFrame.Angles(0, t * 0.4, 0):VectorToWorldSpace(fwd * (D * 0.8) + rgt * lx + Vector3.new(0, ly + math.sin(t * 1.2) * 2, 0))
+elseif mode == 56 then -- Planet & Moons: a spinning planet with a tilted ring of moons
+if i % 5 == 0 then
+local ang = t * 1.6 + i * 2.399963
+pos = center + CFrame.Angles(0.4, t * 0.2, 0.3):VectorToWorldSpace(Vector3.new(math.cos(ang), 0, math.sin(ang)) * D * 1.4)
+else
+local y = 1 - 2 * (i - 0.5) / n
+local rad = math.sqrt(math.max(0, 1 - y * y))
+local th = i * 2.399963 + t * 0.8
+pos = center + Vector3.new(math.cos(th) * rad, y, math.sin(th) * rad) * (D * 0.5)
+end
+elseif mode == 57 then -- Tesseract: a big cube and a small cube tumbling in opposite directions
+local ed = OPX.cubeE[(i // 2) % 12 + 1]
+local u = math.min(1, (((i // 2) // 12) + 0.5) / math.max(1, math.ceil(n / 24)))
+local v = ed[1]:Lerp(ed[2], u)
+if i % 2 == 0 then
+pos = center + CFrame.Angles(t * 0.5, t * 0.7, 0):VectorToWorldSpace(v) * (D * 0.9)
+else
+pos = center + CFrame.Angles(-t * 0.7, -t * 0.5, t * 0.3):VectorToWorldSpace(v) * (D * 0.45)
+end
+elseif mode == 58 then -- Aurora: three waving curtains of light high above you
+local x = (f * 2 - 1) * D * 1.6
+local lay = i % 3
+pos = center + rgt * x + Vector3.new(0, D * 0.8 + math.sin(x * 0.15 + t) * D * 0.25 + lay * 3, 0) + fwd * (math.sin(x * 0.1 + t * 0.7) * D * 0.4 + lay * 4)
 else
 pos = center + Vector3.new(math.cos(a), 0, math.sin(a)) * D
 end
@@ -7359,9 +7510,10 @@ if e.tgt and (e.part.Position - e.tgt).Magnitude > lagLim then e.lagT = (e.lagT 
 if e.lagT > 0.4 then lagging = true end
 if e.lagT > 20 then e.giveUp = true end
 e.tgt = pos
-if (OR.trails ~= (e.trail ~= nil)) or (OR.glow ~= (e.hl ~= nil)) then setFx(e) end
+local wT, wG = (OR.trails and i <= 80) or false, (OR.glow and i <= 30) or false
+if wT ~= (e.trail ~= nil) or wG ~= (e.hl ~= nil) then setFx(e, wT, wG) end
 end
-if lagging then GhostAPI.near(3) orbitSimBoost() end
+if lagging and os.clock() - OPX.lastBoost > 0.5 then OPX.lastBoost = os.clock() GhostAPI.near(3) orbitSimBoost() end -- v40.05b: was every frame
 for i = #orbiting, 1, -1 do
 local e = orbiting[i]
 if e.giveUp then
@@ -7393,13 +7545,17 @@ local ORBIT_MODES = {
 "Butterfly", "Clock", "Swarm", "Pendulum Wall",
 "Dragon", "Supernova", "Shockwave Rings", "Blade Fan", "Meteor Rain", "Hyper Tunnel",
 "Fortress Dome", "Phoenix", "Quantum Orbitals", "Twin Galaxies",
+"Solar System", "Fireworks", "Wormhole", "Sweeping Wall", "Chain Whip", "Ferris Wheel",
+"Stacked Rings", "Kraken", "Spirograph", "Trefoil Knot", "Cube Edges", "Pulsar",
+"Lightning Storm", "Whirlpool", "Mobius Strip", "Spike Urchin", "Giant Sword", "Planet & Moons",
+"Tesseract", "Aurora",
 }
 local shapeBtn
 local function refreshMode()
 if shapeBtn then shapeBtn.Text = "Mode " .. OR.mode .. "/" .. #ORBIT_MODES .. ": " .. ORBIT_MODES[OR.mode] .. " (tap = next)" end
 end
 OR.onMode = refreshMode
-shapeBtn = addAction(destrP, "Mode 1/38: Flat Circle (tap = next)", function()
+shapeBtn = addAction(destrP, "Mode 1/58: Flat Circle (tap = next)", function()
 OR.mode = OR.mode % #ORBIT_MODES + 1
 refreshMode()
 end)
@@ -7412,7 +7568,7 @@ OR.mode = math.random(1, #ORBIT_MODES)
 refreshMode()
 end)
 addToggle(destrP, "Auto Cycle Modes (every 7s)", function() OR.auto = true OR.autoAt = 0 end, function() OR.auto = false end)
-addLabel(destrP, "38 orbit modes: Flat Circle, Sphere, Tornado, Double Ring, Saturn Rings, Helix, Figure 8, Halo, Shield Wall, Wings, Galaxy, Pulse, DNA, Atom, Cube Shell, Spiral Staircase, Fountain, Rose Curve, Lissajous Knot, Black Hole, Crown, Gyroscope, Wave Carpet, Heart, Butterfly, Clock, Swarm, Pendulum Wall, Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies. Distance, Speed, Height, Tilt and Wobble work in every mode.")
+addLabel(destrP, "58 orbit modes: Flat Circle, Sphere, Tornado, Double Ring, Saturn Rings, Helix, Figure 8, Halo, Shield Wall, Wings, Galaxy, Pulse, DNA, Atom, Cube Shell, Spiral Staircase, Fountain, Rose Curve, Lissajous Knot, Black Hole, Crown, Gyroscope, Wave Carpet, Heart, Butterfly, Clock, Swarm, Pendulum Wall, Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies, Solar System, Fireworks, Wormhole, Sweeping Wall, Chain Whip, Ferris Wheel, Stacked Rings, Kraken, Spirograph, Trefoil Knot, Cube Edges, Pulsar, Lightning Storm, Whirlpool, Mobius Strip, Spike Urchin, Giant Sword, Planet & Moons, Tesseract, Aurora. Distance, Speed, Height, Tilt and Wobble work in every mode.")
 addStepper(destrP, "Orbit Distance", 5, 150, 5, OR.dist, function(v) OR.dist = v end)
 addStepper(destrP, "Orbit Speed", 0.5, 20, 0.5, OR.speed, function(v) OR.speed = v end)
 addStepper(destrP, "Orbit Height", -20, 40, 2, OR.height, function(v) OR.height = v end)
@@ -7457,6 +7613,10 @@ local OPRESETS = {
 { "Supernova", 30, 25, 2, 0, 0 },
 { "Rotor", 32, 30, 4, 0, 0 },
 { "Phoenix", 36, 25, 2, 0, 1 },
+{ "Fireworks Show", 40, 30, 2, 0, 0 },
+{ "Kraken", 46, 25, 2, 0, 1 },
+{ "Tesseract", 57, 35, 2, 0, 0 },
+{ "Aurora", 58, 35, 1.5, 0, 0 },
 }
 local opIdx = 0
 local opBtn
@@ -22671,7 +22831,7 @@ end
 local page = MOB.logP
 if not page then return end
 addHeader(page, "Heh Heh Menu — BOUNDLESS V40.05")
-addLabel(page, "V40.05: Part Orbit is now smooth no matter how many parts join or leave (parts glide to their new slots instead of snapping), grabbing is spread out so it no longer spikes, orbit runs before physics each frame, and 10 new orbit modes were added (29-38): Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies.")
+addLabel(page, "V40.05: Part Orbit is now smooth no matter how many parts join or leave (parts glide to their new slots instead of snapping), grabbing is spread out so it no longer spikes, orbit runs before physics each frame, 30 new orbit modes were added (29-58): Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies, Solar System, Fireworks, Wormhole, Sweeping Wall, Chain Whip, Ferris Wheel, Stacked Rings, Kraken, Spirograph, Trefoil Knot, Cube Edges, Pulsar, Lightning Storm, Whirlpool, Mobius Strip, Spike Urchin, Giant Sword, Planet & Moons, Tesseract, Aurora. Many-part fixes: changing mode now glides, glow/trails are capped (Roblox only draws ~31 highlights), huge welded assemblies are skipped, the physics-range boost is throttled, and scanning finds parts faster.")
 addLabel(page, "BOUNDLESS is here. It keeps everything BOUNDLESS had and pushes every part of the menu further: a brand new infinity logo, a rebuilt loading screen, a living window border, new sounds and a bigger open animation.")
 addLabel(page, "Loading screen: an infinity ribbon orbits the new logo inside spinning diamond frames, light beams drift across a parallax starfield, the BOUNDLESS stamp shimmers, and riser + chime sounds play on the intro.")
 addLabel(page, "Menu: a bright comet runs around the window border (it follows your theme colour live), the title shimmers, the emblem is wrapped in a spinning diamond, and opening the menu fires diamond shockwaves, a light sweep and a chime.")
