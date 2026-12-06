@@ -3008,7 +3008,7 @@ if nm and nm ~= "" then
 pmC = MOB.PM.reg(page, "c", nm, function() return pmCurChoice(b.Text) end, function(v)
 local start = pmCurChoice(b.Text)
 if start == v then return end
-for i = 1, 40 do
+for i = 1, 300 do -- v40.10: was 40, but the Orbit Mode button has 118 choices, so a saved mode more than 40 away was never reached and the mode jumped to a random-looking one on every profile load
 if not pcall(fn) then break end
 local c = pmCurChoice(b.Text)
 if c == v or (i > 1 and c == start) then break end
@@ -8190,7 +8190,10 @@ addAction(destrP, "Random Mode", function()
 OR.mode = math.random(1, #ORBIT_MODES)
 refreshMode()
 end)
+local pmKeep = MOB.PM.open -- v40.10: these two are NOT saved in profiles, so they can never turn themselves back on after a join / profile load
+MOB.PM.open = false
 addToggle(destrP, "Auto Cycle Modes (every 7s)", function() OR.auto = true OR.autoAt = 0 end, function() OR.auto = false end)
+MOB.PM.open = pmKeep
 addLabel(destrP, "118 orbit modes: Flat Circle, Sphere, Tornado, Double Ring, Saturn Rings, Helix, Figure 8, Halo, Shield Wall, Wings, Galaxy, Pulse, DNA, Atom, Cube Shell, Spiral Staircase, Fountain, Rose Curve, Lissajous Knot, Black Hole, Crown, Gyroscope, Wave Carpet, Heart, Butterfly, Clock, Swarm, Pendulum Wall, Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies, Solar System, Fireworks, Wormhole, Sweeping Wall, Chain Whip, Ferris Wheel, Stacked Rings, Kraken, Spirograph, Trefoil Knot, Cube Edges, Pulsar, Lightning Storm, Whirlpool, Mobius Strip, Spike Urchin, Giant Sword, Planet & Moons, Tesseract, Aurora, Jellyfish, Hurricane, Waterfall, Ziggurat, Slinky, Radar Sweep, Windmill, Satellite Clusters, Lorenz Butterfly, Rainbow Arch, Yin Yang, Comets, Equalizer, Gyro Shells, Lotus, Portal, Asteroid Belt, Pentagram, Drill, Matrix Rain, Nautilus, Hourglass, Torus, Hypno Disc, Warp Burst, Spider Web, Snowflake, Newton's Cradle, Rubik Cube, Searchlights, Coin Spin, Flag, Bonfire, Murmuration, Magnetic Field, Pyramid, Heartbeat Line, Pulse Shells, Trident, Gear, Big Bang, Black Hole Jets, Dyson Sphere, Stargate, Titan Wings, Cosmic Web, Warp Core, Solar Prominence, Hydra, Tesla Coil, Space Station, Kaleidoscope, World Tree, Tidal Wave, Blade Tower, All-Seeing Eye, 4D Tesseract, Sunflower, Stonehenge, Supercell. Distance, Speed, Height, Tilt and Wobble work in every mode.")
 addStepper(destrP, "Orbit Distance", 5, 150, 5, OR.dist, function(v) OR.dist = v end)
 addStepper(destrP, "Orbit Speed", 0.5, 20, 0.5, OR.speed, function(v) OR.speed = v end)
@@ -8213,7 +8216,10 @@ end)
 addLabel(destrP, "Return modes: Curve Swing (classic arc), Straight Snap (drifts out, snaps back instantly), Spiral In (corkscrews back), Zigzag Dash (sharp left/right dashes), Bounce Slingshot (pulls back, then bounces out and in twice).")
 addHeader(destrP, "PART ORBIT OP EXTRAS")
 addAction(destrP, "Orbit BARRAGE (all parts slam your cursor spot, then return)", function() OR.barT = os.clock() sfx("boom") end)
+local pmKeep2 = MOB.PM.open
+MOB.PM.open = false
 addToggle(destrP, "Orbit Auto Barrage (every 3s)", function() OR.barAuto = true OR.barAt = 0 end, function() OR.barAuto = false end)
+MOB.PM.open = pmKeep2
 addToggle(destrP, "Orbit Around Mouse (ring follows your cursor)", function() OR.mouseC = true end, function() OR.mouseC = false end)
 addToggle(destrP, "Orbit Overdrive (speed pulses x1 to x4)", function() OR.overdrive = true end, function() OR.overdrive = false end)
 addToggle(destrP, "Orbit Breathing (ring grows and shrinks)", function() OR.breathe = true end, function() OR.breathe = false end)
@@ -23466,6 +23472,7 @@ end
 local page = MOB.logP
 if not page then return end
 addHeader(page, "Heh Heh Menu — BOUNDLESS V40.10")
+addLabel(page, "V40.10 FIX: the orbit mode no longer jumps by itself. Loading a profile (on join or when you tap one) used to press the Mode button only 40 times, but there are 118 modes, so it landed on a wrong, random-looking mode. It now presses until the saved mode is reached, and Auto Cycle Modes / Auto Barrage are never switched back on by a saved profile.")
 addLabel(page, "V40.10: SMOOTHER + 20 OP orbit modes (99-118): Big Bang, Black Hole Jets, Dyson Sphere, Stargate, Titan Wings, Cosmic Web, Warp Core, Solar Prominence, Hydra, Tesla Coil, Space Station, Kaleidoscope, World Tree, Tidal Wave, Blade Tower, All-Seeing Eye, 4D Tesseract, Sunflower, Stonehenge, Supercell. Smoothness: orbit time is now filtered so frame-time spikes cannot jerk the ring, your body jitter is filtered out of the orbit centre, and the look-ahead uses smoothed speed. Bug fixes: new parts used to fill the shape in a pattern that put the first parts of arm/ring based modes (Hurricane, Kraken, Comets, Tentacles...) all in ONE arm, now they spread over every arm; Hurricane no longer produces NaN positions.")
 addLabel(page, "V40.09: SQUISH FIX + 20 more orbit modes (79-98): Nautilus, Hourglass, Torus, Hypno Disc, Warp Burst, Spider Web, Snowflake, Newton's Cradle, Rubik Cube, Searchlights, Coin Spin, Flag, Bonfire, Murmuration, Magnetic Field, Pyramid, Heartbeat Line, Pulse Shells, Trident, Gear. At high Orbit Speed the ring used to shrink and squash because the parts could not keep up with their moving targets (speed cap + spring lag). Parts now aim slightly AHEAD of their slot (lag compensation), the speed cap rises with orbit speed and the spring gets stiffer, so the shape stays full size at any speed.")
 addLabel(page, "V40.07: 20 more orbit modes (59-78): Jellyfish, Hurricane, Waterfall, Ziggurat, Slinky, Radar Sweep, Windmill, Satellite Clusters, Lorenz Butterfly, Rainbow Arch, Yin Yang, Comets, Equalizer, Gyro Shells, Lotus, Portal, Asteroid Belt, Pentagram, Drill, Matrix Rain. Part Orbit now uses FIXED SLOTS. Every part keeps its own spot in the shape, so adding or losing parts no longer moves the other parts at all (before, every part was renumbered each time the count changed and the whole ring shuffled). New parts take the emptiest free slot, nearest parts are grabbed first, and new parts fly in a little slower.")
