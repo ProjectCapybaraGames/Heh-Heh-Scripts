@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.04", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.05", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -6862,7 +6862,7 @@ if h then h.Sit = true end
 end)
 do
 local OR = { dist = 15, speed = 2, range = 80, max = 60, height = 0, mode = 1, tilt = 0, wobble = 0, spin = 0, trails = false, glow = false, dir = 1, follow = false, auto = false, autoAt = 0, boom = false, boomDist = 22, boomSpeed = 0.6, burstT = -99, boomMode = 1, breathe = false, rainbow = false, overdrive = false, freeze = false, turbo = false, mouseC = false, barT = -99, barAuto = false, barAt = 0, ph = 0 }
-local ORBIT_MODE_COUNT = 28
+local ORBIT_MODE_COUNT = 38
 local orbiting = {}
 local inOrbit = {}
 local ignoreUntil = {} -- launched parts are not re-grabbed for a few seconds
@@ -6874,13 +6874,19 @@ params.MaxParts = 500
 addHeader(destrP, "PART ORBIT")
 local countLbl = addLabel(destrP, "Orbiting: 0 parts")
 addLabel(destrP, "Grabs unanchored parts/models near you and spins them around you. Other players only see them move if YOU have physics ownership of those parts (Roblox gives it automatically for unanchored parts near your character). Anchored parts and anything the server controls won't move.")
+local hmCache = setmetatable({}, { __mode = "k" }) -- v40.05: ancestor walks are cached so scans stay cheap with lots of parts
 local function inHumanoidModel(p)
+local c = hmCache[p]
+local now = os.clock()
+if c and c[2] > now then return c[1] end
+local v = false
 local m = p:FindFirstAncestorOfClass("Model")
 while m do
-if m:FindFirstChildOfClass("Humanoid") then return true end
+if m:FindFirstChildOfClass("Humanoid") then v = true break end
 m = m.Parent and m.Parent:FindFirstAncestorOfClass("Model")
 end
-return false
+hmCache[p] = { v, now + 3 }
+return v
 end
 local function release(e)
 e.barCC = nil
@@ -6946,7 +6952,7 @@ al.Attachment0 = att
 al.ApplyAtCenterOfMass = true
 al.MaxForce = math.huge
 al.MaxVelocity = 450 -- v35.1: capped so far parts fly in smoothly instead of teleport-flinging
-al.Responsiveness = 60
+al.Responsiveness = 80 -- v40.05: stiffer = less lag behind the target
 al.RigidityEnabled = false
 al.Position = root.Position
 al.Parent = root
@@ -6964,11 +6970,13 @@ local r = getRoot()
 if not r then return end
 params.FilterDescendantsInstances = { activeChar(), player.Character }
 local found = workspace:GetPartBoundsInRadius(r.Position, OR.range * (OR.turbo and 2 or 1), params)
+local grabbed, cap = 0, (OR.turbo and 16 or 6) -- v40.05: only a few new parts per scan, so adding lots of parts never causes a frame spike
 for _, p in ipairs(found) do
-if #orbiting >= OR.max then break end
+if #orbiting >= OR.max or grabbed >= cap then break end
 local root = p.AssemblyRootPart
 if root and not root.Anchored and not inOrbit[root] and (ignoreUntil[root] or 0) < os.clock() and not inHumanoidModel(root) then
 grab(root)
+grabbed += 1
 end
 end
 end
@@ -6995,7 +7003,9 @@ end
 end)
 pcall(function() player.MaximumSimulationRadius = 1e9 end)
 end
+local lastN, shownN = 0, -1
 local function step(dt)
+dt = math.min(dt, 0.1) -- v40.05: a lag spike no longer makes the whole ring jump
 local r = getRoot()
 if not r then
 noRootT += dt
@@ -7033,8 +7043,11 @@ scanAcc = 0
 scan()
 for q, tm in pairs(ignoreUntil) do if (not q.Parent) or tm < os.clock() - 5 then ignoreUntil[q] = nil end end -- v35.1: stop the ignore list growing forever
 end
-countLbl.Text = "Orbiting: " .. #orbiting .. " parts" -- v35.1: counter now also drops to 0 when parts vanish
+if shownN ~= #orbiting then shownN = #orbiting countLbl.Text = "Orbiting: " .. shownN .. " parts" end -- v35.1: counter now also drops to 0 when parts vanish
 local n = #orbiting
+local restruct = n ~= lastN -- v40.05: part count changed, every slot moved: glide instead of snap
+lastN = n
+local decay = math.exp(-dt * 7)
 if n == 0 then return end
 if OR.auto and os.clock() > OR.autoAt then
 OR.autoAt = os.clock() + 7
@@ -7194,10 +7207,73 @@ end
 elseif mode == 27 then -- Orbit Swarm: loose chaotic bees around you
 local s1, s2 = i * 12.9898, i * 78.233
 pos = center + Vector3.new(math.sin(t * 0.9 + s1), math.sin(t * 1.3 + s2) * 0.7, math.cos(t * 1.1 + s1 * 0.5)) * D * (0.5 + 0.5 * math.abs(math.sin(s1)))
-else -- 28: Pendulum Wall: parts swing like a row of pendulums in front of you
+elseif mode == 28 then -- Pendulum Wall: parts swing like a row of pendulums in front of you
 local x = (f * 2 - 1) * D
 local swing = math.sin(t * 0.8 + f * 6.283) * 0.7
 pos = center + fwd * (D * 0.6 * math.cos(swing)) + rgt * x + Vector3.new(0, D * 0.6 - math.sin(swing) * D * 0.6 - D * 0.4, 0)
+elseif mode == 29 then -- Dragon: a long serpent flies a looping path, parts are its body
+local sg = t * 0.7 - f * 3.6
+pos = center + Vector3.new(math.cos(sg) * D, math.sin(sg * 1.7) * D * 0.45 + D * 0.25, math.sin(sg * 1.3) * D) + Vector3.new(0, math.sin(sg * 9) * 1.2, 0)
+elseif mode == 30 then -- Supernova: the whole sphere collapses tight, then blasts out huge
+local y = 1 - 2 * (i - 0.5) / n
+local rad = math.sqrt(math.max(0, 1 - y * y))
+local th = i * 2.399963 + t * 0.5
+local cyc = (math.sin(t * 0.35) + 1) / 2
+local R = D * (0.12 + 2.2 * cyc ^ 3)
+pos = center + Vector3.new(math.cos(th) * rad, y, math.sin(th) * rad) * R
+elseif mode == 31 then -- Shockwave Rings: four rings keep expanding outward and re-forming
+local k = i % 4
+local p4 = (t * 0.18 + k / 4) % 1
+local m4 = math.max(1, n // 4)
+local ang = ((i // 4) / m4) * 6.283 + k
+pos = center + Vector3.new(math.cos(ang), 0, math.sin(ang)) * (D * 0.3 + D * 2.2 * p4) + Vector3.new(0, math.sin(p4 * 3.1416) * D * 0.35 - 2, 0)
+elseif mode == 32 then -- Blade Fan: three curved blades spin like a giant rotor
+local k = i % 3
+local m3 = math.max(1, math.ceil(n / 3))
+local rr = D * (0.15 + 1.35 * ((i // 3) / m3))
+local ang = t * 1.5 + k * 2.0944 - (rr / D) * 0.9
+pos = center + Vector3.new(math.cos(ang) * rr, math.sin(ang * 2) * 1.5, math.sin(ang) * rr)
+elseif mode == 33 then -- Meteor Rain: parts streak down from the sky around you in a slanted storm
+local s1 = i * 12.9898
+local ph = (t * 0.12 + f * 5.37 + math.abs(math.sin(s1))) % 1
+pos = center + Vector3.new(math.sin(s1) * D * 1.6 + ph * D * 0.8, D * 2.6 * (1 - ph) - 3, math.cos(s1 * 1.7) * D * 1.6 + ph * D * 0.4)
+elseif mode == 34 then -- Hyper Tunnel: a stream of rings rushes out in front of you
+local z = (f * 5 + t * 0.12) % 1
+local rr = D * (0.25 + 0.9 * z)
+local ang = i * 2.399963 + t * 0.4
+pos = center + fwd * (z * D * 3.5 - D * 0.5) + rgt * (math.cos(ang) * rr) + Vector3.yAxis * (math.sin(ang) * rr)
+elseif mode == 35 then -- Fortress Dome: three counter-rotating dome layers over you
+local k = i % 3
+local layer = D * (0.7 + 0.3 * k)
+local y = 0.05 + 0.95 * (((i // 3) + 0.5) / math.max(1, math.ceil(n / 3)))
+local rad = math.sqrt(math.max(0, 1 - y * y))
+local th = (i // 3) * 2.399963 + t * 0.25 * (k % 2 == 0 and 1 or -1) * (k + 1)
+pos = center + Vector3.new(math.cos(th) * rad, y, math.sin(th) * rad) * layer
+elseif mode == 36 then -- Phoenix: huge flapping wings with a trailing tail
+local side = (i % 2 == 0) and 1 or -1
+local k = ((i // 2) + 0.5) / math.max(1, n // 2)
+local span = D * (0.2 + 1.6 * k)
+local flap = math.sin(t * 1.2) * 0.8 + 0.2
+pos = center - fwd * (math.sin(k * 3.1416) * D * 0.25 + 1) + rgt * (side * span * math.cos(flap)) + Vector3.yAxis * (span * math.sin(flap) + D * 0.15)
+elseif mode == 37 then -- Quantum Orbitals: a buzzing nucleus with three tilted, precessing electron orbits
+if i % 6 == 0 then
+local s1 = i * 12.9898
+pos = center + Vector3.new(math.sin(t * 3 + s1), math.sin(t * 2.3 + s1 * 2), math.cos(t * 2.7 + s1)) * D * 0.12
+else
+local k = i % 3
+local ang = t * (1.4 - k * 0.35) + i * 2.399963
+local el = Vector3.new(math.cos(ang) * D * (0.7 + 0.4 * k), 0, math.sin(ang) * D * (0.45 + 0.3 * k))
+pos = center + CFrame.Angles(k * 1.0472 + t * 0.15, t * 0.1 * (k + 1), k * 0.7):VectorToWorldSpace(el)
+end
+elseif mode == 38 then -- Twin Galaxies: two spiral galaxies dance around each other
+local g = i % 2
+local m2 = math.max(1, n // 2)
+local rr = D * 0.9 * ((i // 2) / m2) ^ 0.7 + 1
+local ang = t * 1.6 - rr * 0.18 + ((i // 2) % 2) * 3.1416
+local gc = Vector3.new(math.cos(t * 0.4 + g * 3.1416), math.sin(t * 0.8 + g * 3.1416) * 0.25, math.sin(t * 0.4 + g * 3.1416)) * D * 0.9
+pos = center + gc + Vector3.new(math.cos(ang) * rr, math.sin(ang * 3) * 0.8, math.sin(ang) * rr)
+else
+pos = center + Vector3.new(math.cos(a), 0, math.sin(a)) * D
 end
 local bph -- v35.2: Part Orbit boomerang: parts fly out from their orbit and swing back
 if OR.boom then
@@ -7272,6 +7348,12 @@ local hh = (os.clock() * 0.35 + f) % 1
 if e.hl then e.hl.FillColor = Color3.fromHSV(hh, 0.8, 1) end
 if e.trail and e.trail[3] then e.trail[3].Color = ColorSequence.new(Color3.fromHSV(hh, 0.8, 1), Color3.fromHSV((hh + 0.3) % 1, 0.8, 1)) end
 end
+if restruct and e.fin then e.off = e.fin - pos end -- v40.05: keep where the part was, then ease into the new slot
+if e.off then
+e.off = e.off * decay
+if e.off.Magnitude < 0.05 then e.off = nil else pos = pos + e.off end
+end
+e.fin = pos
 e.align.Position = pos
 if e.tgt and (e.part.Position - e.tgt).Magnitude > lagLim then e.lagT = (e.lagT or 0) + dt else e.lagT = 0 end
 if e.lagT > 0.4 then lagging = true end
@@ -7294,7 +7376,7 @@ if hbConn then hbConn:Disconnect() end
 scanAcc = 1
 orbitSimBoost()
 GhostAPI.link("orbit", true) -- while ghosting, the real body follows the clone so you own the parts
-hbConn = RunService.Heartbeat:Connect(step)
+hbConn = (RunService.PreSimulation or RunService.Heartbeat):Connect(step) -- v40.05: update targets right before physics runs = smoother
 end, function()
 GhostAPI.link("orbit", false)
 if hbConn then hbConn:Disconnect() hbConn = nil end
@@ -7309,13 +7391,15 @@ local ORBIT_MODES = {
 "DNA", "Atom", "Cube Shell", "Spiral Staircase", "Fountain", "Rose Curve",
 "Lissajous Knot", "Black Hole", "Crown", "Gyroscope", "Wave Carpet", "Heart",
 "Butterfly", "Clock", "Swarm", "Pendulum Wall",
+"Dragon", "Supernova", "Shockwave Rings", "Blade Fan", "Meteor Rain", "Hyper Tunnel",
+"Fortress Dome", "Phoenix", "Quantum Orbitals", "Twin Galaxies",
 }
 local shapeBtn
 local function refreshMode()
 if shapeBtn then shapeBtn.Text = "Mode " .. OR.mode .. "/" .. #ORBIT_MODES .. ": " .. ORBIT_MODES[OR.mode] .. " (tap = next)" end
 end
 OR.onMode = refreshMode
-shapeBtn = addAction(destrP, "Mode 1/28: Flat Circle (tap = next)", function()
+shapeBtn = addAction(destrP, "Mode 1/38: Flat Circle (tap = next)", function()
 OR.mode = OR.mode % #ORBIT_MODES + 1
 refreshMode()
 end)
@@ -7328,7 +7412,7 @@ OR.mode = math.random(1, #ORBIT_MODES)
 refreshMode()
 end)
 addToggle(destrP, "Auto Cycle Modes (every 7s)", function() OR.auto = true OR.autoAt = 0 end, function() OR.auto = false end)
-addLabel(destrP, "28 orbit modes: Flat Circle, Sphere, Tornado, Double Ring, Saturn Rings, Helix, Figure 8, Halo, Shield Wall, Wings, Galaxy, Pulse, DNA, Atom, Cube Shell, Spiral Staircase, Fountain, Rose Curve, Lissajous Knot, Black Hole, Crown, Gyroscope, Wave Carpet, Heart, Butterfly, Clock, Swarm, Pendulum Wall. Distance, Speed, Height, Tilt and Wobble work in every mode.")
+addLabel(destrP, "38 orbit modes: Flat Circle, Sphere, Tornado, Double Ring, Saturn Rings, Helix, Figure 8, Halo, Shield Wall, Wings, Galaxy, Pulse, DNA, Atom, Cube Shell, Spiral Staircase, Fountain, Rose Curve, Lissajous Knot, Black Hole, Crown, Gyroscope, Wave Carpet, Heart, Butterfly, Clock, Swarm, Pendulum Wall, Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies. Distance, Speed, Height, Tilt and Wobble work in every mode.")
 addStepper(destrP, "Orbit Distance", 5, 150, 5, OR.dist, function(v) OR.dist = v end)
 addStepper(destrP, "Orbit Speed", 0.5, 20, 0.5, OR.speed, function(v) OR.speed = v end)
 addStepper(destrP, "Orbit Height", -20, 40, 2, OR.height, function(v) OR.height = v end)
@@ -7369,6 +7453,10 @@ local OPRESETS = {
 { "Storm", 3, 35, 6, 0, 3 },
 { "Galaxy Show", 11, 60, 2, 20, 2 },
 { "Love", 24, 25, 2, 0, 0 },
+{ "Dragon Run", 29, 30, 3, 0, 1 },
+{ "Supernova", 30, 25, 2, 0, 0 },
+{ "Rotor", 32, 30, 4, 0, 0 },
+{ "Phoenix", 36, 25, 2, 0, 1 },
 }
 local opIdx = 0
 local opBtn
@@ -22582,7 +22670,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.04")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.05")
+addLabel(page, "V40.05: Part Orbit is now smooth no matter how many parts join or leave (parts glide to their new slots instead of snapping), grabbing is spread out so it no longer spikes, orbit runs before physics each frame, and 10 new orbit modes were added (29-38): Dragon, Supernova, Shockwave Rings, Blade Fan, Meteor Rain, Hyper Tunnel, Fortress Dome, Phoenix, Quantum Orbitals, Twin Galaxies.")
 addLabel(page, "BOUNDLESS is here. It keeps everything BOUNDLESS had and pushes every part of the menu further: a brand new infinity logo, a rebuilt loading screen, a living window border, new sounds and a bigger open animation.")
 addLabel(page, "Loading screen: an infinity ribbon orbits the new logo inside spinning diamond frames, light beams drift across a parallax starfield, the BOUNDLESS stamp shimmers, and riser + chime sounds play on the intro.")
 addLabel(page, "Menu: a bright comet runs around the window border (it follows your theme colour live), the title shimmers, the emblem is wrapped in a spinning diamond, and opening the menu fires diamond shockwaves, a light sweep and a chime.")
