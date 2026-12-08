@@ -1567,6 +1567,7 @@ dragging = nil
 end
 end)
 end
+do -- v40.29 scope start (frees main-chunk locals)
 local fullSize = main.Size
 local minimized = false
 minBtn.Activated:Connect(function()
@@ -1580,6 +1581,7 @@ main.Size = minimized and UDim2.new(fullSize.X.Scale, fullSize.X.Offset, 0, 40) 
 main.Position = UDim2.new(main.Position.X.Scale, main.Position.X.Offset, main.Position.Y.Scale + (minimized and -dy or dy) / v.Y, main.Position.Y.Offset)
 minBtn.Text = minimized and "+" or "-"
 end)
+end -- v40.29 scope end
 local hh = Instance.new("TextButton")
 hh.Size = UDim2.fromOffset(46, 46)
 hh.Position = UDim2.fromOffset(10, 10)
@@ -5024,6 +5026,7 @@ h:SetStateEnabled(Enum.HumanoidStateType.FallingDown, on)
 h:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, on)
 end
 addToggle(moveP, "No Ragdoll", function() setStates(false) end, function() setStates(true) end)
+do -- v40.29 scope start (frees main-chunk locals)
 local avConn, lastSafe
 addToggle(moveP, "Anti-Void", function()
 if avConn then avConn:Disconnect() end
@@ -5039,6 +5042,7 @@ end)
 end, function()
 if avConn then avConn:Disconnect() avConn = nil end
 end)
+end -- v40.29 scope end
 local ctpConn
 addToggle(moveP, "Click TP", function()
 if ctpConn then ctpConn:Disconnect() end
@@ -5663,6 +5667,7 @@ end
 local cc = Instance.new("ColorCorrectionEffect")
 cc.Enabled = false
 cc.Parent = Lighting
+do -- v40.29 scope start (frees main-chunk locals)
 local tints = {
 { "Off" },
 { "Sepia", Color3.fromRGB(255, 220, 170), 0, 0 },
@@ -5684,6 +5689,7 @@ else
 cc.Enabled = false
 end
 end)
+end -- v40.29 scope end
 addHeader(MOB.espP, "PLAYER ESP")
 local espOn = false
 local espObjs = {}
@@ -9747,6 +9753,8 @@ end
 addAction(playersP, "View Next Player", function() cycle(1) end)
 addAction(playersP, "View Previous Player", function() cycle(-1) end)
 end
+local stopAnim
+do -- v40.29: scope start for the player-list / animation / run-code locals (nothing outside uses them except stopAnim)
 local function rebuildPlayerList()
 if unloaded then return end
 for _, c in ipairs(playersP:GetChildren()) do
@@ -9806,7 +9814,7 @@ rebuildPlayerList()
 local animRig
 local animSpeed = 1
 local currentTrack
-local function stopAnim()
+function stopAnim()
 if currentTrack then currentTrack:Stop(0.2) currentTrack = nil end
 end
 local statusLabel = addLabel(animP, "Pick your rig to load animations.")
@@ -10033,6 +10041,7 @@ rebuild()
 end)
 rebuild()
 end
+end -- v40.29: scope end (frees main-chunk locals, fixes "out of local registers" on Android)
 do
 local GREEN = Color3.fromRGB(0, 255, 80)
 local BLUE = Color3.fromRGB(40, 120, 255)
