@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.22", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.23", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -22081,7 +22081,28 @@ end
 table.sort(arr, function(a, b) return a.d < b.d end)
 return arr
 end
-local function outOfRange(m)
+local function blockedSet() -- v40.23: "MAX RANGE" tags can sit in PlayerGui, adorned to the animal
+local set = {}
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if pg then
+for _, g in ipairs(pg:GetDescendants()) do
+if g:IsA("TextLabel") and g.Visible and g.Text ~= "" then
+local t = lname(g.Text)
+if string.find(t, "max range", 1, true) or string.find(t, "too far", 1, true) then
+local bb = g:FindFirstAncestorWhichIsA("BillboardGui")
+if bb and bb.Enabled and bb.Adornee then set[bb.Adornee] = true end
+end
+end
+end
+end
+return set
+end
+local function outOfRange(m, set)
+if set then
+for k in pairs(set) do
+if k == m or k:IsDescendantOf(m) then return true end
+end
+end
 for _, d in ipairs(m:GetDescendants()) do
 if d:IsA("TextLabel") and d.Visible then
 local t = lname(d.Text)
@@ -22092,16 +22113,30 @@ return false
 end
 local function pickAnimal()
 local now = os.clock()
+local cam = workspace.CurrentCamera
+local set = blockedSet()
 local checked = 0
+local best, bestScore
+S.seen, S.seenOn, S.seenBlocked = 0, 0, 0
 for _, e in ipairs(sortedByDist(cache.animals)) do
 local until_ = S.skip[e.m]
 if not until_ or until_ < now then
 checked += 1
-if not outOfRange(e.m) then return e.m end
-if checked >= 12 then break end
+S.seen += 1
+local p = posOf(e.m)
+local on = false
+if cam and p then local _, o = cam:WorldToViewportPoint(p) on = o end
+if on then S.seenOn += 1 end
+if outOfRange(e.m, set) then
+S.seenBlocked += 1
+else
+local score = e.d + (on and 0 or 1000)
+if not bestScore or score < bestScore then best, bestScore = e.m, score end
+end
+if checked >= 40 then break end
 end
 end
-return nil
+return best
 end
 -- ===== the gun (guns are hotbar tools; caught animals can also sit in the backpack, so match by name / scripts) =====
 local GUNWORDS = { "gun", "rifle", "sniper", "scope", "blaster", "cannon", "sidekick", "core", "magma", "musket", "bolt", "carbine", "marksman", "bushwhacker" }
@@ -22422,14 +22457,16 @@ if p and math.abs(p.Y - rt.Position.Y) < 30 then nm, np = e.m, p break end
 end
 end
 end
-if nm then
+if nm and (S.seenOn or 0) > 0 then
+setS("animals on screen: " .. S.seenOn .. " (" .. S.seenBlocked .. " MAX RANGE), waiting for one in Range")
+elseif nm then
 setS("walking to " .. nm.Name .. " to get in Range")
 walkTo(Vector3.new(np.X, rt.Position.Y, np.Z), 25)
 S.at = nil
 a = pickAnimal()
 end
 end
-if not a then setS("sniping: waiting for an animal in Range") return "idle" end
+if not a then setS("sniping: no animal in Range (found " .. #cache.animals .. ", usable " .. (S.seen or 0) .. ", on screen " .. (S.seenOn or 0) .. ", MAX RANGE " .. (S.seenBlocked or 0) .. ")") return "idle" end
 if shootAt(a) then
 S.shots += 1
 setS("sniped " .. a.Name .. ", waiting for the egg")
