@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.28", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.29", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -23834,7 +23834,7 @@ pcall(function() addLabel(gamesP, "Bubble Gum Simulator tools hit an error while
 end
 end)()
 task.wait()
-;(function() -- v40.29 THE STRONGEST BATTLEGROUNDS: custom client-side movesets (local VFX + SFX + animation)
+;(function() -- v40.30 THE STRONGEST BATTLEGROUNDS: custom client-side movesets v2 (base + ult versions, character detection)
 local okT, errT = pcall(function()
 local GS = MOB.GS
 GS.key = "TSB"
@@ -23844,39 +23844,37 @@ return game.PlaceId == 10449761463 or game.GameId == 3808081382
 or string.find(string.lower(game.Name), "strongest battlegrounds", 1, true) ~= nil
 end
 addLabel(gamesP, inTSB()
-and "Detected: The Strongest Battlegrounds. Custom Movesets uses the game's own buttons: left click (M1) and the 1-4 move keys (on phones, the game's own hotbar buttons). When you use one, your screen also plays the chosen moveset's effects, sounds and a pose animation on top. This is local only: the real move still happens and other players see the normal one. Nothing is sent to the server. Effects can show while the real move is on cooldown."
+and "Detected: The Strongest Battlegrounds. Custom Movesets reads your hotbar to see which character you play, then uses the game's own buttons: left click (M1), keys 1-4, and your ultimate (the game's ult button, usually G). Your screen plays the chosen moveset's effects, sounds and a pose on top of the real move. Each moveset only looks right on its own character (named under the picker). Local only: the real move still happens, other players see the normal one, nothing is sent to the server."
 or "This does not look like The Strongest Battlegrounds, so these tools won't do anything here.")
 
 local TweenService = game:GetService("TweenService")
-local V3 = Vector3.new
-local TS = { on = false, vol = 1, last = {}, conns = {}, set = "Gojo" }
+local V3, CF = Vector3.new, CFrame.new
+local RNG = Random.new()
+local B, CY, K = Enum.PartType.Ball, Enum.PartType.Cylinder, Enum.PartType.Block
+local TS = { on = false, vol = 1, last = {}, conns = {}, set = "Gojo", ult = false, keyUlt = 0, charId = nil, auto = false, aura = nil, auraRoot = nil, loopTok = 0, sky = false, ultLen = 25, pad = true, padGui = nil }
 
--- ===== sounds (built-in Roblox sounds, so they always load; swap any for your own rbxassetid) =====
 local S = {
 slash = "rbxasset://sounds/swordslash.wav", lunge = "rbxasset://sounds/swordlunge.wav",
 rocket = "rbxasset://sounds/Rocket shot.wav", whoosh = "rbxasset://sounds/Rocket whoosh 01.wav",
 boom = "rbxasset://sounds/impact_explosion_03.mp3", ping = "rbxasset://sounds/electronicpingshort.wav",
 glass = "rbxasset://sounds/glassbreak.wav", bass = "rbxasset://sounds/bass.mp3",
 }
--- ===== pose animations (Roblox emote animations; swap for any animation id you own) =====
-local AN = {
-point = { 507770453, 128853357 }, cheer = { 507770677, 129423030 }, wave = { 507770239, 128777973 },
-salute = { 3360689775, nil }, tilt = { 3360692915, nil }, shrug = { 3576968026, nil },
-}
 local BLUE, RED, PURPLE = Color3.fromRGB(70, 140, 255), Color3.fromRGB(255, 50, 60), Color3.fromRGB(190, 70, 255)
 local WHT, CYAN, ORANGE, GOLD = Color3.new(1, 1, 1), Color3.fromRGB(90, 220, 255), Color3.fromRGB(255, 140, 30), Color3.fromRGB(255, 220, 60)
-local DARKRED = Color3.fromRGB(120, 0, 10)
+local DARKRED, SILV, DARK = Color3.fromRGB(120, 0, 10), Color3.fromRGB(205, 220, 255), Color3.fromRGB(10, 10, 14)
 
 local folder = Instance.new("Folder")
 folder.Name = "HH_TSB_FX"
 folder.Parent = workspace
 
+-- ===== basics =====
 local function rootp()
 local ch = player.Character
 local h = ch and ch:FindFirstChildOfClass("Humanoid")
 local r = ch and ch:FindFirstChild("HumanoidRootPart")
-if h and r and h.Health > 0 then return r, h end
+if h and r and h.Health > 0 then return r, h, ch end
 end
+local function fwd(r, d, h, x) return (r.CFrame * CF(x or 0, h or 0, -d)).Position end
 local function sfx(id, v, pitch)
 local r = rootp()
 if not r then return end
@@ -23890,27 +23888,10 @@ s:Play()
 Debris:AddItem(s, 6)
 end)
 end
-local function anim(key, speed, dur)
-local _, hum = rootp()
-local a = AN[key]
-if not hum or not a then return end
-local id = hum.RigType == Enum.HumanoidRigType.R6 and a[2] or a[1]
-if not id then return end
-pcall(function()
-local an = Instance.new("Animation")
-an.AnimationId = "rbxassetid://" .. id
-local loader = hum:FindFirstChildOfClass("Animator") or hum
-local tr = loader:LoadAnimation(an)
-tr.Priority = Enum.AnimationPriority.Action4
-tr.Looped = false
-tr:Play(0.1, 1, speed or 1)
-task.delay(dur or 1.2, function() pcall(function() tr:Stop(0.25) end) end)
-end)
-end
-local function part(shape, size, color, cf, transp, life)
+local function part(shape, size, color, cf, transp, life, mat)
 local p = Instance.new("Part")
 p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
-p.Material = Enum.Material.Neon
+p.Material = mat or Enum.Material.Neon
 p.Shape = shape
 p.Size = size
 p.Color = color
@@ -23922,6 +23903,12 @@ return p
 end
 local function tween(p, t, props, style)
 TweenService:Create(p, TweenInfo.new(t, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+local function glow(p, color, range, bright)
+local l = Instance.new("PointLight")
+l.Color, l.Range, l.Brightness = color, range, bright
+l.Parent = p
+return l
 end
 local function sparks(p, color, n, speed, size)
 local e = Instance.new("ParticleEmitter")
@@ -23937,35 +23924,177 @@ e.Parent = p
 if n > 0 then e:Emit(n) end
 return e
 end
-local function burst(pos, color, size, life)
-local p = part(Enum.PartType.Ball, V3(1, 1, 1) * size * 0.25, color, CFrame.new(pos), 0.1, life + 1)
-tween(p, life, { Size = V3(1, 1, 1) * size, Transparency = 1 })
-sparks(p, color, math.floor(size * 2), size * 1.5, 1.2)
+local function pullFX(p, color, rate) -- sparks fly INTO the part (gravity-well look)
+local e = Instance.new("ParticleEmitter")
+e.Texture = "rbxasset://textures/particles/sparkles_main.dng"
+e.Color = ColorSequence.new(color)
+e.LightEmission = 1
+e.Lifetime = NumberRange.new(0.45, 0.6)
+e.Speed = NumberRange.new(-26, -18)
+e.Rate = rate
+e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 0) })
+pcall(function()
+e.Shape = Enum.ParticleEmitterShape.Sphere
+e.ShapeInOut = Enum.ParticleEmitterShapeInOut.Outward
+e.ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface
+end)
+e.Parent = p
+return e
 end
-local function ring(pos, color, s, big, life)
-local p = part(Enum.PartType.Cylinder, V3(0.25, s, s), color, CFrame.new(pos) * CFrame.Angles(0, 0, math.pi / 2), 0.2, life + 0.3)
-tween(p, life, { Size = V3(0.25, big, big), Transparency = 1 })
+local function fireFX(p, rate, size)
+local e = Instance.new("ParticleEmitter")
+e.Texture = "rbxasset://textures/particles/fire_main.dng"
+e.Color = ColorSequence.new(Color3.fromRGB(255, 190, 60), Color3.fromRGB(255, 60, 10))
+e.LightEmission = 1
+e.Lifetime = NumberRange.new(0.5, 1)
+e.Speed = NumberRange.new(4, 12)
+e.SpreadAngle = Vector2.new(40, 40)
+e.Acceleration = V3(0, 14, 0)
+e.Rate = rate
+e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, size), NumberSequenceKeypoint.new(1, 0) })
+e.Parent = p
+return e
+end
+local function shell(pos, color, size, life) -- see-through energy bubble that expands and fades
+local p = part(B, V3(1, 1, 1) * size * 0.2, color, CF(pos), 0.45, life + 0.3, Enum.Material.ForceField)
+tween(p, life, { Size = V3(1, 1, 1) * size, Transparency = 1 })
+return p
+end
+local function burst(pos, color, size, life)
+local p = part(B, V3(1, 1, 1) * size * 0.25, color, CF(pos), 0.1, life + 1)
+tween(p, life, { Size = V3(1, 1, 1) * size * 0.8, Transparency = 1 })
+sparks(p, color, math.floor(size * 2), size * 1.5, 1.2)
+local l = glow(p, color, size * 2.5, 5)
+tween(l, life, { Brightness = 0 })
+shell(pos, color, size * 1.4, life * 0.9)
+end
+local function ring(pc, color, s, big, life, vertical) -- pc = Vector3 or CFrame; vertical = faces where the CFrame looks
+local cf = typeof(pc) == "CFrame" and pc or CF(pc)
+cf = vertical and (cf * CFrame.Angles(0, math.pi / 2, 0)) or (cf * CFrame.Angles(0, 0, math.pi / 2))
+local p = part(CY, V3(0.3, s, s), color, cf, 0.15, life + 0.3)
+tween(p, life, { Size = V3(0.3, big, big), Transparency = 1 })
 end
 local function slash(center, color, len, thick, life)
-local cf = CFrame.new(center) * CFrame.Angles(math.rad(math.random(0, 360)), math.rad(math.random(0, 360)), math.rad(math.random(0, 360)))
-local p = part(Enum.PartType.Block, V3(thick, thick, len), color, cf, 0, life + 0.3)
-tween(p, life, { Transparency = 1, Size = V3(0.03, 0.03, len * 1.3) })
+local cf = CF(center) * CFrame.Angles(math.rad(RNG:NextInteger(0, 360)), math.rad(RNG:NextInteger(0, 360)), math.rad(RNG:NextInteger(0, 360)))
+local p = part(K, V3(thick, thick, len), color, cf, 0, life + 0.3)
+tween(p, life, { Transparency = 1, Size = V3(0.03, 0.03, len * 1.25) })
+end
+local function bolt(a, b, color, width, life, segs)
+segs = segs or 7
+local dir = b - a
+if dir.Magnitude < 0.5 then return end
+local pts = { a }
+for i = 1, segs - 1 do
+local off = V3(RNG:NextNumber(-1, 1), RNG:NextNumber(-1, 1), RNG:NextNumber(-1, 1)) * (dir.Magnitude / segs) * 0.55
+pts[#pts + 1] = a + dir * (i / segs) + off
+end
+pts[#pts + 1] = b
+for i = 1, #pts - 1 do
+local p0, p1 = pts[i], pts[i + 1]
+local len = (p1 - p0).Magnitude
+if len > 0.05 then
+local seg = part(K, V3(width, width, len), color, CFrame.lookAt(p0, p1) * CF(0, 0, -len / 2), 0, life + 0.2)
+tween(seg, life, { Transparency = 1, Size = V3(0.02, 0.02, len) })
+end
+end
+end
+local function arc(T, look, roll, color, radius, a0, a1, dur, width) -- curved slash streak centred on T
+local base = CFrame.lookAt(T, T + look) * CFrame.Angles(0, 0, roll)
+local cf = base * CF(0, -radius, 0)
+local p = part(B, V3(0.4, 0.4, 0.4), color, base, 1, dur + 0.8)
+local at0, at1 = Instance.new("Attachment"), Instance.new("Attachment")
+at0.Position, at1.Position = V3(0, width / 2, 0), V3(0, -width / 2, 0)
+at0.Parent, at1.Parent = p, p
+local tr = Instance.new("Trail")
+tr.Attachment0, tr.Attachment1 = at0, at1
+tr.Lifetime = dur * 1.1
+tr.Color = ColorSequence.new(color)
+tr.LightEmission = 1
+tr.Transparency = NumberSequence.new(0, 1)
+tr.FaceCamera = true
+tr.Parent = p
+local t0 = os.clock()
+task.spawn(function()
+while true do
+local a = (os.clock() - t0) / dur
+if a >= 1 then break end
+p.CFrame = cf * CFrame.Angles(0, 0, a0 + (a1 - a0) * a) * CF(0, radius, 0)
+RunService.Heartbeat:Wait()
+end
+p.CFrame = cf * CFrame.Angles(0, 0, a1) * CF(0, radius, 0)
+tr.Enabled = false
+end)
+end
+local function rayEnd(r, cf, dist) -- shorten an attack so it stops on walls / players
+local params = RaycastParams.new()
+params.FilterType = Enum.RaycastFilterType.Exclude
+params.FilterDescendantsInstances = { player.Character, folder }
+local res = workspace:Raycast(cf.Position, cf.LookVector * dist, params)
+if res then return (res.Position - cf.Position).Magnitude end
+return dist
 end
 local function projectile(cf, color, size, dist, t, onEnd)
-local p = part(Enum.PartType.Ball, V3(1, 1, 1) * size, color, cf, 0, t + 1)
-local l = Instance.new("PointLight")
-l.Color, l.Range, l.Brightness = color, size * 3, 3
-l.Parent = p
+local d = rayEnd(nil, cf, dist)
+t = t * d / dist
+dist = d
+local p = part(B, V3(1, 1, 1) * size, color, cf, 0.1, t + 1.2)
+glow(p, color, size * 3, 3)
+local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+a0.Position, a1.Position = V3(0, size / 2, 0), V3(0, -size / 2, 0)
+a0.Parent, a1.Parent = p, p
+local tr = Instance.new("Trail")
+tr.Attachment0, tr.Attachment1 = a0, a1
+tr.Lifetime = 0.35
+tr.Color = ColorSequence.new(color)
+tr.LightEmission = 1
+tr.Transparency = NumberSequence.new(0.1, 1)
+tr.FaceCamera = true
+tr.Parent = p
 local e = sparks(p, color, 0, size * 2, size * 0.25)
-e.Rate = 60
-tween(p, t, { CFrame = cf * CFrame.new(0, 0, -dist) }, Enum.EasingStyle.Linear)
+e.Rate = 70
+tween(p, t, { CFrame = cf * CF(0, 0, -dist) }, Enum.EasingStyle.Linear)
 task.delay(t, function()
-local pos = p.Position
 e.Enabled = false
+tr.Enabled = false
 p.Transparency = 1
-if onEnd then pcall(onEnd, pos) end
+if onEnd then pcall(onEnd, p.Position) end
 end)
 return p
+end
+local function beam(r, len, color, core, w, life, startD) -- straight beam from the hands, stops at walls
+local cf0 = r.CFrame * CF(0, 1, -(startD or 3))
+local L = rayEnd(r, cf0, len)
+local cf = cf0 * CF(0, 0, -L / 2)
+local outer = part(K, V3(w, w, L), color, cf, 0.3, life + 0.3)
+local inner = part(K, V3(w * 0.45, w * 0.45, L), core or WHT, cf, 0, life + 0.3)
+tween(outer, life, { Size = V3(w * 0.12, w * 0.12, L), Transparency = 1 })
+tween(inner, life * 0.9, { Size = V3(0.1, 0.1, L), Transparency = 1 })
+for k = 1, 6 do
+task.delay(k * 0.05, function() burst((cf0 * CF(0, 0, -L * k / 6)).Position, color, w * 0.9, 0.3) end)
+end
+return (cf0 * CF(0, 0, -L)).Position
+end
+local function rocks(pos, n, power)
+for _ = 1, n do
+local p = Instance.new("Part")
+p.Size = V3(RNG:NextNumber(0.5, 1.5), RNG:NextNumber(0.5, 1.5), RNG:NextNumber(0.5, 1.5))
+p.Color, p.Material = Color3.fromRGB(105, 98, 90), Enum.Material.Slate
+p.CanCollide, p.CanTouch, p.CanQuery = false, false, false
+p.Position = pos + V3(RNG:NextNumber(-3, 3), 1, RNG:NextNumber(-3, 3))
+p.AssemblyLinearVelocity = V3(RNG:NextNumber(-power, power), RNG:NextNumber(power * 0.6, power * 1.3), RNG:NextNumber(-power, power))
+p.Parent = folder
+Debris:AddItem(p, 0.9)
+end
+end
+local function ghost(color, life, startT, off) -- see-through afterimage of your body
+local _, _, ch = rootp()
+if not ch then return end
+for _, d in ipairs(ch:GetChildren()) do
+if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and d.Transparency < 1 then
+local g = part(d.Name == "Head" and B or K, d.Size, color, d.CFrame + (off or V3(0, 0, 0)), startT or 0.45, life + 0.2)
+tween(g, life, { Transparency = 1 })
+end
+end
 end
 local function flash(color, t, startT)
 local pg = player:FindFirstChildOfClass("PlayerGui")
@@ -23982,6 +24111,28 @@ f.Parent = g
 TweenService:Create(f, TweenInfo.new(t), { BackgroundTransparency = 1 }):Play()
 Debris:AddItem(g, t + 0.3)
 end
+local function banner(text, color, dur) -- big move-name text
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if not pg then return end
+local g = Instance.new("ScreenGui")
+g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "HH_TSB_Banner", true, false, 60
+g.Parent = pg
+local l = Instance.new("TextLabel")
+l.Size = UDim2.new(1, 0, 0, 64)
+l.Position = UDim2.new(0, 0, 0.2, 0)
+l.BackgroundTransparency = 1
+l.Text = text
+l.Font = FONT
+l.TextScaled = true
+l.TextColor3 = color
+l.TextStrokeTransparency = 0
+l.TextStrokeColor3 = Color3.new(0, 0, 0)
+l.Parent = g
+task.delay(dur, function()
+TweenService:Create(l, TweenInfo.new(0.5), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+end)
+Debris:AddItem(g, dur + 0.7)
+end
 local function tint(color, sat, con, dur)
 local cc = Instance.new("ColorCorrectionEffect")
 cc.Parent = Lighting
@@ -23990,6 +24141,20 @@ task.delay(dur, function()
 TweenService:Create(cc, TweenInfo.new(0.8), { TintColor = WHT, Saturation = 0, Contrast = 0 }):Play()
 end)
 Debris:AddItem(cc, dur + 2)
+end
+local function skyShift(cfg, dur) -- dims / recolours the world for a domain, then puts it all back
+if TS.sky then return end
+TS.sky = true
+local old = { Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient, Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime }
+local atm = Instance.new("Atmosphere")
+atm.Density, atm.Color, atm.Decay, atm.Glare, atm.Haze = cfg.density, cfg.color, cfg.decay, 0, cfg.haze
+atm.Parent = Lighting
+TweenService:Create(Lighting, TweenInfo.new(0.5), { Ambient = cfg.ambient, OutdoorAmbient = cfg.ambient, Brightness = cfg.brightness, ClockTime = cfg.clock }):Play()
+task.delay(dur, function()
+TweenService:Create(Lighting, TweenInfo.new(0.9), old):Play()
+atm:Destroy()
+task.delay(1, function() TS.sky = false end)
+end)
 end
 local function shake(power, t)
 local _, hum = rootp()
@@ -24003,227 +24168,1147 @@ end
 hum.CameraOffset = V3(0, 0, 0)
 end)
 end
+local function fov(delta, t)
+local cam = workspace.CurrentCamera
+if not cam then return end
+local base = cam.FieldOfView
+TweenService:Create(cam, TweenInfo.new(t * 0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { FieldOfView = math.clamp(base + delta, 30, 110) }):Play()
+task.delay(t * 0.3, function()
+TweenService:Create(cam, TweenInfo.new(t * 0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { FieldOfView = base }):Play()
+end)
+end
+local function setAura(on, color)
+if TS.aura then
+for _, o in ipairs(TS.aura) do pcall(function() o:Destroy() end) end
+TS.aura, TS.auraRoot = nil, nil
+end
+if not on then return end
+local r = rootp()
+if not r then return end
+local p = Instance.new("Part")
+p.Size, p.Transparency, p.Massless = V3(2, 4, 2), 1, true
+p.CanCollide, p.CanQuery, p.CanTouch = false, false, false
+p.CFrame = r.CFrame
+p.Parent = folder
+local w = Instance.new("Weld")
+w.Part0, w.Part1, w.Parent = r, p, p
+local e = sparks(p, color, 0, 10, 1.6)
+e.Rate = 70
+e.Lifetime = NumberRange.new(0.5, 1.1)
+e.Acceleration = V3(0, 16, 0)
+local e2 = fireFX(p, 25, 3)
+e2.Color = ColorSequence.new(color)
+glow(p, color, 26, 3)
+TS.aura, TS.auraRoot = { p }, r
+end
 
--- ===== the movesets: [0] = M1, [1]-[4] = the game's four move keys =====
+-- ===== pose animation: bends your arms / waist / legs ON TOP of the game's animation (no animation tracks, so nothing fights the game) =====
+local function jointsOf(ch)
+local j = {}
+local tor = ch:FindFirstChild("Torso")
+if tor then
+j.R, j.L = tor:FindFirstChild("Right Shoulder"), tor:FindFirstChild("Left Shoulder")
+j.HR, j.HL = tor:FindFirstChild("Right Hip"), tor:FindFirstChild("Left Hip")
+local hrp = ch:FindFirstChild("HumanoidRootPart")
+j.W = hrp and hrp:FindFirstChild("RootJoint")
+else
+local function f(pn, jn)
+local p = ch:FindFirstChild(pn)
+return p and p:FindFirstChild(jn)
+end
+j.R, j.L = f("RightUpperArm", "RightShoulder"), f("LeftUpperArm", "LeftShoulder")
+j.HR, j.HL = f("RightUpperLeg", "RightHip"), f("LeftUpperLeg", "LeftHip")
+j.W = f("UpperTorso", "Waist")
+end
+return j
+end
+local origC0 = setmetatable({}, { __mode = "k" })
+local function applyJ(j, key, rx, rz, ry)
+local m = j[key]
+if not m or not m.Parent then return end
+local o = origC0[m]
+if not o then o = m.C0 origC0[m] = o end
+m.C0 = CF(o.Position) * CFrame.Angles(rx or 0, ry or 0, rz or 0) * (o - o.Position)
+end
+local function restoreJ(j)
+if not j then return end
+for _, m in pairs(j) do
+local o = origC0[m]
+if o and m.Parent then m.C0 = o end
+end
+end
+local function env(t, rise, dur, fall)
+if t < rise then return t / rise end
+if t > dur - fall then return math.max(0, (dur - t) / fall) end
+return 1
+end
+local POSE = {
+point = function(t, d) local e = env(t, 0.12, d, 0.25) return { R = { 1.5 * e, 0.1 * e }, L = { -0.3 * e, -0.2 * e }, W = -0.35 * e } end,
+palm = function(t, d) local e = env(t, 0.2, d, 0.3) return { R = { 1.45 * e, 0.22 * e }, L = { 1.45 * e, -0.22 * e }, W = 0 } end,
+raise = function(t, d) local e = env(t, 0.3, d, 0.4) return { R = { 3.0 * e, 0.2 * e }, L = { 3.0 * e, -0.2 * e }, W = 0 } end,
+cross = function(t, d) local e = env(t, 0.15, d, 0.3) return { R = { 1.3 * e, -0.9 * e }, L = { 1.3 * e, 0.9 * e }, W = 0 } end,
+slash = function(t, d)
+local e = env(t, 0.04, d, 0.25)
+local p = math.clamp(t / 0.28, 0, 1)
+return { R = { (3.0 - 2.9 * p) * e, 0.2 * e }, L = { -0.4 * e, -0.2 * e }, W = (0.7 - 1.4 * p) * e }
+end,
+uppercut = function(t, d)
+local e = env(t, 0.04, d, 0.25)
+local p = math.clamp(t / 0.2, 0, 1)
+return { R = { (-0.7 + 3.4 * p) * e, 0 }, L = { -0.4 * e, 0 }, W = (0.5 - 0.7 * p) * e }
+end,
+barrage = function(t, d)
+local e = env(t, 0.1, d, 0.25)
+local s = math.sin(t * 22)
+return { R = { (0.8 + 0.8 * math.max(0, s)) * e, 0 }, L = { (0.8 + 0.8 * math.max(0, -s)) * e, 0 }, W = 0.25 * s * e }
+end,
+kick = function(t, d)
+local e = env(t, 0.1, d, 0.3)
+return { R = { -0.6 * e, 0.3 * e }, L = { 0.8 * e, -0.3 * e }, HR = { 1.5 * e }, W = 0.3 * e }
+end,
+}
+POSE.spin = function(t, d) local e = env(t, 0.1, d, 0.3) return { R = { 1.5 * e, 0.4 * e }, L = { 1.5 * e, -0.4 * e }, W = math.sin(t * 14) * 0.5 * e } end
+POSE.guard = function(t, d) local e = env(t, 0.1, d, 0.3) return { R = { 1.9 * e, -0.7 * e }, L = { 1.9 * e, 0.7 * e }, W = 0.15 * e } end
+local poseTok = 0
+local function pose(name, dur)
+local _, _, ch = rootp()
+local fn = POSE[name]
+if not ch or not fn then return end
+poseTok += 1
+local my = poseTok
+local j = jointsOf(ch)
+TS.curJ = j
+local t0 = os.clock()
+task.spawn(function()
+while my == poseTok and TS.on do
+local t = os.clock() - t0
+if t >= dur then break end
+local v = fn(t, dur)
+if v.R then applyJ(j, "R", v.R[1], v.R[2]) end
+if v.L then applyJ(j, "L", v.L[1], v.L[2]) end
+if v.HR then applyJ(j, "HR", v.HR[1], 0) end
+if v.W then applyJ(j, "W", 0, 0, v.W) end
+RunService.RenderStepped:Wait()
+end
+if my == poseTok then restoreJ(j) end
+end)
+end
+
+-- ===== characters (move names from the game, used to detect who you play and whether your ult is on) =====
+local CHARS = {
+hero = { name = "The Strongest Hero", set = "Gojo", base = { "normalpunch", "consecutivepunches", "shove", "uppercut" }, ult = { "deathcounter", "tableflip", "seriouspunch", "omnidirectional" } },
+cyborg = { name = "Destructive Cyborg", set = "Saiyan", base = { "machinegunblows", "ignitionburst", "blitzshot", "jetdive" }, ult = { "thunderkick", "speedblitz", "flamewave", "incinerate" } },
+blade = { name = "Blade Master", set = "Sukuna", base = { "quickslice", "atmoscleave", "pinpointcut", "splitsecond" }, ult = { "sunset", "solarcleave", "sunrise", "atomicslash" } },
+hunter = { name = "Hero Hunter", set = "Breath", base = { "flowingwater", "lethalwhirlwind", "huntersgrasp", "preysperil" }, ult = { "waterstream", "rocksplitting", "earthsplitting" } },
+psychic = { name = "Wild Psychic", set = "Esper", base = { "crushingpull", "windstormfury", "stonecoffin", "expulsivepush" }, ult = { "cosmicstrike", "psychicricochet", "terribletornado", "skysnatcher" } },
+ninja = { name = "Deadly Ninja", set = "Shadow", base = { "scatter", "whirlwindkick", "explosiveshuriken", "flashstrike" }, ult = { "carnage", "twinblade" } },
+}
+local function toolNames()
+local names = {}
+local function add(c)
+if not c then return end
+for _, t in ipairs(c:GetChildren()) do
+if t:IsA("Tool") then names[#names + 1] = string.lower((t.Name:gsub("[^%w]", ""))) end
+end
+end
+add(player:FindFirstChildOfClass("Backpack"))
+add(player.Character)
+return names
+end
+local function matchCount(names, keys)
+local n = 0
+for _, k in ipairs(keys) do
+for _, nm in ipairs(names) do
+if string.find(nm, k, 1, true) then n += 1 break end
+end
+end
+return n
+end
+local function detect()
+local names = toolNames()
+local bestId, bestScore, ultOn = nil, 1, false
+for id, c in pairs(CHARS) do
+local b, u = matchCount(names, c.base), matchCount(names, c.ult)
+if b + u > bestScore then bestId, bestScore, ultOn = id, b + u, (u >= 2 and u >= b) end
+end
+return bestId, ultOn
+end
+
+-- ===== the movesets: m1(r, ult), base[1-4](r), ult[1-4](r), enter(r) = what plays when your ultimate starts =====
+local GRN, TEAL, VIOLET, STONE = Color3.fromRGB(90, 255, 150), Color3.fromRGB(60, 200, 190), Color3.fromRGB(150, 90, 255), Color3.fromRGB(70, 75, 85)
+local function streak(r, color, len, w) -- v40.29: fast line of light in front of you (dashes)
+local c = r.CFrame * CF(0, 0.6, -len / 2)
+local l = part(K, V3(w or 0.6, w or 0.6, len), color, c, 0.15, 0.6)
+tween(l, 0.45, { Transparency = 1, Size = V3(0.05, 0.05, len) })
+end
+-- v40.29: M1 combo (hit 1 to 4 each look different, the 4th is a finisher). n counts up while you keep swinging.
+local COMBO = { n = 0, t = 0 }
+local function m1Combo(r, u, n, color)
+local look = r.CFrame.LookVector
+local T = fwd(r, 3.8, 1.3)
+local col2 = u and WHT or color
+sfx(S.slash, 0.5 + 0.05 * n, 1.1 + 0.12 * n)
+if n == 1 then
+arc(T, look, math.rad(30), color, 4, -1.2, 1.2, 0.16, 1.1)
+elseif n == 2 then
+arc(T, look, math.rad(-30), col2, 4, 1.2, -1.2, 0.16, 1.1)
+elseif n == 3 then
+arc(T, look, math.rad(90), color, 4.5, -1.3, 1.3, 0.17, 1.3)
+else
+arc(T, look, math.rad(60), color, 5, -1.4, 1.4, 0.2, 1.6)
+arc(T, look, math.rad(-60), col2, 5, 1.4, -1.4, 0.2, 1.6)
+ring(CF(T, T + look), color, 3, u and 24 or 16, 0.35, true)
+burst(T, color, u and 9 or 6, 0.3)
+shake(u and 0.5 or 0.3, 0.2)
+sfx(S.boom, 0.35, 1.6)
+end
+if u then ghost(color, 0.25, 0.5) end
+end
 local SETS = {}
+
 SETS.Gojo = {
-label = "Gojo - Limitless", list = "M1 cursed spark | 1 Blue | 2 Red | 3 Hollow Purple | 4 Domain: Infinite Void",
-cd = { 0.2, 2.5, 2, 4, 8 },
-[0] = function(r)
-local pos = (r.CFrame * CFrame.new(0, 0.5, -3.5)).Position
-burst(pos, CYAN, 4, 0.25)
+label = "Gojo - Limitless", char = "The Strongest Hero", aura = CYAN,
+list = "USE CHARACTER: The Strongest Hero (Saitama)\nBase: 1 Reversal Red - 2 Lapse Blue - 3 Infinity - 4 Rising Blue\nUlt: 1 Infinity Counter - 2 Max Blue - 3 Hollow Purple - 4 Unlimited Void",
+bcd = { 0.18, 1.2, 1.5, 1.5, 1.5 }, ucd = { 0.18, 2, 2.5, 3, 6 },
+enter = function(r)
+flash(WHT, 0.7, 0.3)
+banner("SERIOUS MODE: LIMITLESS", CYAN, 1.6)
+sfx(S.bass, 1.4, 0.6)
+sfx(S.glass, 1, 0.8)
+ring(r.Position, CYAN, 6, 60, 0.9)
+ring(r.Position, WHT, 4, 40, 0.7)
+for _ = 1, 5 do bolt(r.Position + V3(RNG:NextNumber(-12, 12), 30, RNG:NextNumber(-12, 12)), r.Position + V3(RNG:NextNumber(-3, 3), 0, RNG:NextNumber(-3, 3)), CYAN, 0.35, 0.3) end
+ghost(CYAN, 0.6, 0.4)
+shake(0.9, 0.7)
+fov(10, 0.9)
+end,
+m1 = function(r, u)
+local pos = fwd(r, 3.5, 0.5)
+burst(pos, u and WHT or CYAN, u and 7 or 4, 0.25)
+if u then bolt(pos + V3(RNG:NextNumber(-3, 3), 3, 0), pos, CYAN, 0.2, 0.15, 4) end
 sfx(S.slash, 0.5, 1.5)
 end,
-[1] = function(r)
-anim("point", 1, 1.6)
-sfx(S.bass, 1.2, 1.4)
-local cf = r.CFrame * CFrame.new(0, 1, -9)
-local orb = part(Enum.PartType.Ball, V3(1, 1, 1) * 2, BLUE, cf, 0, 3)
-tween(orb, 0.5, { Size = V3(1, 1, 1) * 6 })
-local l = Instance.new("PointLight")
-l.Color, l.Range, l.Brightness = BLUE, 30, 4
-l.Parent = orb
-for k = 0, 4 do task.delay(k * 0.25, function() ring(cf.Position, BLUE, 20, 2, 0.5) end) end
-task.delay(1.4, function()
-burst(cf.Position, BLUE, 16, 0.5)
-tween(orb, 0.4, { Size = V3(0, 0, 0), Transparency = 1 })
-shake(0.6, 0.3)
-end)
-end,
-[2] = function(r)
-anim("point", 1.2, 1.2)
+base = {
+function(r) -- Reversal: Red (Normal Punch)
+pose("point", 0.9)
+local charge = part(B, V3(1, 1, 1), RED, CF(fwd(r, 3, 1.2)), 0.1, 1)
+tween(charge, 0.22, { Size = V3(1, 1, 1) * 3.5 })
+sparks(charge, RED, 12, 10, 0.6)
+sfx(S.bass, 0.9, 1.6)
+task.wait(0.22)
+charge.Transparency = 1
 sfx(S.rocket, 1.2, 0.8)
-projectile(r.CFrame * CFrame.new(0, 1, -4), RED, 5, 70, 0.6, function(pos)
-burst(pos, RED, 22, 0.6)
-ring(pos, RED, 6, 40, 0.6)
-sfx(S.boom, 1.2, 0.8)
+projectile(CFrame.lookAt(fwd(r, 3, 1.2), fwd(r, 30, 1.2)), RED, 5, 85, 0.45, function(pos)
+burst(pos, RED, 24, 0.55)
+ring(pos, RED, 6, 44, 0.6)
+rocks(pos, 10, 40)
+bolt(pos + V3(0, 12, 0), pos, RED, 0.5, 0.25)
+sfx(S.boom, 1.3, 0.8)
 shake(1, 0.4)
 end)
 end,
-[3] = function(r)
-anim("cheer", 1.3, 1.5)
-local base = r.CFrame
-local b = part(Enum.PartType.Ball, V3(4, 4, 4), BLUE, base * CFrame.new(-7, 2, -6), 0, 2)
-local rd = part(Enum.PartType.Ball, V3(4, 4, 4), RED, base * CFrame.new(7, 2, -6), 0, 2)
-tween(b, 0.7, { CFrame = base * CFrame.new(0, 2, -9) }, Enum.EasingStyle.Linear)
-tween(rd, 0.7, { CFrame = base * CFrame.new(0, 2, -9) }, Enum.EasingStyle.Linear)
-sfx(S.whoosh, 1, 0.7)
-task.wait(0.75)
-b:Destroy() rd:Destroy()
-local r2 = rootp()
-if not r2 then return end
-local cf = r2.CFrame * CFrame.new(0, 2, -9)
-burst(cf.Position, PURPLE, 18, 0.6)
-flash(PURPLE, 0.5, 0.6)
-sfx(S.boom, 1.2, 0.6)
-projectile(cf, PURPLE, 11, 100, 1, function(pos)
-burst(pos, PURPLE, 45, 0.9)
-ring(pos, PURPLE, 10, 80, 0.9)
-ring(pos, WHT, 6, 50, 0.7)
-shake(1.6, 0.7)
-sfx(S.boom, 1.5, 0.5)
-end)
-end,
-[4] = function(r)
-anim("salute", 1, 2)
-flash(WHT, 1.2, 0)
-sfx(S.glass, 1.3, 0.7)
-sfx(S.bass, 1.5, 0.5)
-tint(Color3.fromRGB(70, 40, 140), -0.5, 0.3, 6)
-local pos = r.Position
-local a = part(Enum.PartType.Ball, V3(1, 1, 1), WHT, CFrame.new(pos), 1, 8)
-local e = sparks(a, WHT, 250, 40, 0.8)
-e.Lifetime = NumberRange.new(2, 4)
-for k = 1, 5 do task.delay(k * 0.2, function() ring(pos, k % 2 == 0 and WHT or PURPLE, 6, 90, 1.2) end) end
-shake(1.2, 1.5)
-end,
-}
-SETS.Sukuna = {
-label = "Sukuna - Malevolent Shrine", list = "M1 cut spark | 1 Dismantle | 2 Cleave | 3 Fuga | 4 Domain: Malevolent Shrine",
-cd = { 0.2, 2.5, 2.5, 4, 8 },
-[0] = function(r)
-local pos = (r.CFrame * CFrame.new(0, 0.5, -3.5)).Position
-slash(pos, RED, 5, 0.25, 0.25)
-sfx(S.slash, 0.6, 1.3)
-end,
-[1] = function(r)
-anim("point", 1.4, 1)
-for k = 1, 9 do
-task.delay(k * 0.06, function()
-local rr = rootp()
-if not rr then return end
-local p = (rr.CFrame * CFrame.new(math.random(-9, 9), math.random(0, 6), -math.random(6, 22))).Position
-slash(p, WHT, math.random(8, 16), 0.2, 0.3)
-sfx(S.slash, 0.5, 1.2 + math.random() * 0.5)
+function(r) -- Lapse: Blue (Consecutive Punches)
+pose("barrage", 1.2)
+local c = fwd(r, 10, 1.5)
+local core = part(B, V3(1, 1, 1) * 2, BLUE, CF(c), 0, 2.2)
+tween(core, 0.4, { Size = V3(1, 1, 1) * 5 })
+glow(core, BLUE, 28, 4)
+local field = part(B, V3(1, 1, 1) * 16, BLUE, CF(c), 1, 2.2)
+local e = pullFX(field, BLUE, 90)
+sfx(S.bass, 1.2, 1.3)
+for k = 0, 5 do
+task.delay(k * 0.2, function()
+ring(c, BLUE, 18, 2, 0.45)
+sfx(S.ping, 0.5, 0.7 + k * 0.1)
 end)
 end
-end,
-[2] = function(r)
-anim("wave", 1.5, 1)
-local pos = (r.CFrame * CFrame.new(0, 1, -14)).Position
-local cf = CFrame.new(pos, pos + r.CFrame.LookVector) * CFrame.Angles(0, 0, math.rad(35))
-local p = part(Enum.PartType.Block, V3(0.5, 0.5, 30), RED, cf * CFrame.Angles(0, math.rad(90), 0), 0, 1)
-tween(p, 0.35, { Size = V3(0.05, 0.05, 40), Transparency = 1 })
-burst(pos, RED, 10, 0.4)
-sfx(S.lunge, 1.3, 0.7)
-shake(0.8, 0.25)
-end,
-[3] = function(r)
-anim("point", 1, 1.4)
-sfx(S.rocket, 1.3, 0.6)
-local cf = r.CFrame * CFrame.new(0, 1.5, -4)
-burst(cf.Position, ORANGE, 8, 0.4)
-task.wait(0.35)
-projectile(cf, ORANGE, 4, 95, 0.5, function(pos)
-burst(pos, ORANGE, 32, 0.8)
-ring(pos, ORANGE, 8, 55, 0.7)
-flash(ORANGE, 0.4, 0.75)
-sfx(S.boom, 1.4, 0.7)
-shake(1.3, 0.6)
+task.delay(1.2, function()
+e.Enabled = false
+burst(c, BLUE, 16, 0.5)
+tween(core, 0.35, { Size = V3(0, 0, 0), Transparency = 1 })
+shake(0.7, 0.3)
 end)
 end,
-[4] = function(r)
-anim("cheer", 0.8, 3)
-flash(RED, 1, 0.1)
-sfx(S.bass, 1.5, 0.45)
-sfx(S.glass, 1, 0.6)
-tint(Color3.fromRGB(255, 70, 70), -0.2, 0.35, 6)
+function(r) -- Infinity (Shove)
+pose("palm", 0.8)
+local p = fwd(r, 5, 1)
+local cfv = r.CFrame * CF(0, 1, -4)
+for k = 0, 2 do task.delay(k * 0.07, function() ring(cfv, CYAN, 4, 34, 0.5, true) end) end
+shell(p, CYAN, 30, 0.5)
+burst(p, WHT, 10, 0.3)
+sfx(S.whoosh, 1.2, 1.2)
+sfx(S.ping, 0.8, 0.6)
+shake(0.7, 0.25)
+fov(6, 0.5)
+end,
+function(r) -- Rising Blue (Uppercut)
+pose("uppercut", 0.7)
+local b = fwd(r, 5, -2.5)
+local pil = part(K, V3(3, 2, 3), BLUE, CF(b + V3(0, 1, 0)), 0.05, 1)
+tween(pil, 0.25, { Size = V3(3, 34, 3), CFrame = CF(b + V3(0, 17, 0)) })
+task.delay(0.25, function() tween(pil, 0.35, { Size = V3(0.2, 34, 0.2), Transparency = 1 }) end)
+ring(b, BLUE, 4, 26, 0.5)
+shell(b + V3(0, 3, 0), BLUE, 18, 0.4)
+rocks(b, 8, 34)
+bolt(b + V3(0, 2, 0), b + V3(0, 28, 0), WHT, 0.35, 0.25)
+sfx(S.rocket, 1, 1.4)
+sfx(S.boom, 0.8, 1.2)
+shake(0.8, 0.3)
+end,
+},
+ult = {
+function(r) -- Infinity Counter (Death Counter)
+pose("cross", 1.4)
+local pos = r.Position
+local dome = part(B, V3(1, 1, 1) * 6, CYAN, CF(pos), 0.5, 2.4, Enum.Material.ForceField)
+tween(dome, 0.3, { Size = V3(1, 1, 1) * 26 })
+task.delay(1.2, function() tween(dome, 0.5, { Transparency = 1 }) end)
+for k = 0, 3 do task.delay(k * 0.15, function() ring(pos, k % 2 == 0 and CYAN or WHT, 6, 40, 0.6) end) end
+for _ = 1, 4 do bolt(pos + V3(RNG:NextNumber(-14, 14), 16, RNG:NextNumber(-14, 14)), pos + V3(RNG:NextNumber(-4, 4), 1, RNG:NextNumber(-4, 4)), CYAN, 0.3, 0.3) end
+ghost(CYAN, 0.5)
+banner("INFINITY", CYAN, 1.2)
+sfx(S.glass, 1, 0.8)
+sfx(S.bass, 1.2, 0.8)
+shake(0.8, 0.4)
+fov(-6, 0.8)
+end,
+function(r) -- Max Blue (Table Flip)
+pose("palm", 1.6)
+banner("CURSED TECHNIQUE LAPSE: MAX BLUE", BLUE, 1.4)
+local c = fwd(r, 16, 3)
+local core = part(B, V3(1, 1, 1) * 3, BLUE, CF(c), 0, 3)
+tween(core, 0.8, { Size = V3(1, 1, 1) * 14 })
+glow(core, BLUE, 60, 5)
+local field = part(B, V3(1, 1, 1) * 40, BLUE, CF(c), 1, 3)
+local e = pullFX(field, BLUE, 200)
+sfx(S.bass, 1.5, 0.7)
+for k = 0, 6 do task.delay(k * 0.15, function() ring(c, BLUE, 36, 3, 0.5) end) end
+shake(0.6, 1.1)
+task.delay(1.1, function()
+e.Enabled = false
+burst(c, BLUE, 60, 0.8)
+ring(c, WHT, 10, 90, 0.8)
+rocks(c, 16, 50)
+tween(core, 0.4, { Size = V3(0, 0, 0), Transparency = 1 })
+flash(BLUE, 0.6, 0.5)
+sfx(S.boom, 1.5, 0.6)
+shake(1.5, 0.6)
+fov(10, 0.6)
+end)
+end,
+function(r) -- Hollow Purple (Serious Punch)
+pose("palm", 1.5)
+banner("HOLLOW PURPLE", PURPLE, 1.4)
+local base = r.CFrame
+local b = part(B, V3(5, 5, 5), BLUE, base * CF(-8, 3, -6), 0, 2.5)
+local rd = part(B, V3(5, 5, 5), RED, base * CF(8, 3, -6), 0, 2.5)
+glow(b, BLUE, 24, 4)
+glow(rd, RED, 24, 4)
+tween(b, 0.8, { CFrame = base * CF(0, 3, -10) }, Enum.EasingStyle.Linear)
+tween(rd, 0.8, { CFrame = base * CF(0, 3, -10) }, Enum.EasingStyle.Linear)
+sfx(S.whoosh, 1.2, 0.6)
+shake(0.5, 0.8)
+task.wait(0.85)
+b:Destroy()
+rd:Destroy()
+local cf = r.CFrame * CF(0, 3, -10)
+burst(cf.Position, PURPLE, 26, 0.6)
+flash(PURPLE, 0.6, 0.55)
+sfx(S.boom, 1.4, 0.55)
+shake(1.2, 0.5)
+projectile(CFrame.lookAt(cf.Position, cf.Position + r.CFrame.LookVector), PURPLE, 16, 150, 1.1, function(pos)
+burst(pos, PURPLE, 70, 1)
+ring(pos, PURPLE, 10, 110, 1)
+ring(pos, WHT, 6, 70, 0.8)
+rocks(pos, 24, 60)
+for _ = 1, 5 do bolt(pos + V3(RNG:NextNumber(-10, 10), 40, RNG:NextNumber(-10, 10)), pos, PURPLE, 0.7, 0.35) end
+tint(Color3.fromRGB(190, 120, 255), 0.1, 0.2, 1.5)
+shake(2, 0.9)
+fov(12, 0.9)
+sfx(S.boom, 1.6, 0.45)
+end)
+end,
+function(r) -- Unlimited Void (Omni-Directional Punch)
+pose("cross", 2)
+banner("DOMAIN EXPANSION: UNLIMITED VOID", WHT, 2.2)
+flash(WHT, 1.3, 0)
+sfx(S.glass, 1.4, 0.65)
+sfx(S.bass, 1.6, 0.45)
+skyShift({ ambient = Color3.fromRGB(30, 20, 70), brightness = 0.3, clock = 0, density = 0.55, color = Color3.fromRGB(60, 40, 130), decay = Color3.fromRGB(20, 10, 60), haze = 4 }, 7)
+tint(Color3.fromRGB(80, 50, 170), -0.5, 0.3, 7)
+local pos = r.Position
+local vol = part(B, V3(70, 70, 70), WHT, CF(pos + V3(0, 10, 0)), 1, 8)
+local e = sparks(vol, WHT, 0, 3, 1.1)
+e.Rate = 160
+e.Lifetime = NumberRange.new(2, 4)
+pcall(function() e.Shape = Enum.ParticleEmitterShape.Sphere e.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume end)
+task.delay(6, function() e.Enabled = false end)
+for k = 1, 6 do task.delay(k * 0.18, function() ring(pos, k % 2 == 0 and WHT or PURPLE, 6, 110, 1.3) end) end
+for k = 1, 8 do task.delay(k * 0.25, function() bolt(pos + V3(RNG:NextNumber(-30, 30), 45, RNG:NextNumber(-30, 30)), pos + V3(RNG:NextNumber(-20, 20), 0, RNG:NextNumber(-20, 20)), k % 2 == 0 and WHT or CYAN, 0.4, 0.4) end) end
+ghost(WHT, 0.8, 0.4)
+shake(1.2, 1.6)
+fov(14, 1.4)
+end,
+},
+}
+
+SETS.Sukuna = {
+label = "Sukuna - Malevolent Shrine", char = "Blade Master", aura = RED,
+list = "USE CHARACTER: Blade Master (Atomic Samurai)\nBase: 1 Dismantle - 2 Cleave - 3 Dismantle Web - 4 Shrine Guard\nUlt: 1 Fuga - 2 World Cutting Slash - 3 Hell Fire Furnace - 4 Malevolent Shrine",
+bcd = { 0.18, 1.2, 1.5, 1.5, 1.5 }, ucd = { 0.18, 2, 2, 3, 7 },
+enter = function(r)
+flash(RED, 0.8, 0.25)
+banner("CURSE KING: SCORCHING BLADE", RED, 1.6)
+sfx(S.bass, 1.4, 0.5)
+sfx(S.lunge, 1.2, 0.6)
+ring(r.Position, RED, 6, 60, 0.9)
+ring(r.Position, DARKRED, 4, 44, 0.8)
+for k = 1, 8 do task.delay(k * 0.05, function() slash(r.Position + V3(RNG:NextNumber(-8, 8), RNG:NextNumber(1, 7), RNG:NextNumber(-8, 8)), k % 2 == 0 and RED or WHT, 14, 0.25, 0.3) end) end
+ghost(RED, 0.6, 0.4)
+shake(0.9, 0.7)
+fov(10, 0.9)
+end,
+m1 = function(r, u)
+local look = r.CFrame.LookVector
+arc(fwd(r, 4, 1.5), look, math.rad(RNG:NextInteger(-60, 60)), u and WHT or RED, 4.5, -0.9, 0.9, 0.14, 0.8)
+sfx(S.slash, 0.6, 1.3)
+end,
+base = {
+function(r) -- Dismantle (Quick Slice)
+pose("slash", 0.6)
+local look = r.CFrame.LookVector
+for k = 1, 3 do
+task.delay((k - 1) * 0.07, function()
+arc(fwd(r, 7, 1.5), look, math.rad(-50 + k * 35), k == 2 and RED or WHT, 9, -1.2, 1.2, 0.18, 1.5)
+sfx(S.slash, 0.9, 1.1 + k * 0.15)
+end)
+end
+for k = 1, 8 do task.delay(k * 0.045, function() slash((r.CFrame * CF(RNG:NextInteger(-8, 8), RNG:NextInteger(0, 6), -RNG:NextInteger(6, 20))).Position, WHT, RNG:NextInteger(8, 16), 0.18, 0.28) end) end
+shake(0.5, 0.25)
+end,
+function(r) -- Cleave (Atmos Cleave)
+pose("slash", 0.8)
+local look = r.CFrame.LookVector
+local T = fwd(r, 9, 2)
+arc(T, look, math.rad(-35), RED, 14, -1.3, 1.3, 0.28, 3.4)
+task.delay(0.05, function() arc(T, look, math.rad(-35), WHT, 14, -1.25, 1.25, 0.26, 1.2) end)
+sfx(S.lunge, 1.4, 0.7)
+task.delay(0.22, function()
+local line = part(K, V3(0.8, 0.8, 48), RED, r.CFrame * CF(0, -2.5, -30), 0, 0.8)
+tween(line, 0.5, { Transparency = 1, Size = V3(0.05, 0.05, 48) })
+local g = fwd(r, 12, -2.5)
+burst(g, RED, 14, 0.4)
+ring(g, RED, 4, 36, 0.5)
+rocks(g, 8, 34)
+shake(1, 0.35)
+fov(5, 0.4)
+end)
+end,
+function(r) -- Dismantle: Web (Pinpoint Cut)
+pose("point", 0.9)
+local T = fwd(r, 13, 2)
+for k = 1, 10 do
+task.delay(k * 0.05, function()
+slash(T, k % 2 == 0 and RED or WHT, 16, 0.2, 0.35)
+sfx(S.slash, 0.5, 1 + k * 0.05)
+end)
+end
+task.delay(0.6, function()
+burst(T, RED, 16, 0.4)
+ring(T, RED, 4, 28, 0.5)
+shake(0.7, 0.25)
+end)
+end,
+function(r) -- Shrine Guard (Split Second Counter)
+pose("cross", 1)
+local pos = r.Position
+for k = 1, 12 do
+local a = k / 12 * math.pi * 2
+slash(pos + V3(math.cos(a) * 5, 2, math.sin(a) * 5), k % 2 == 0 and RED or WHT, 9, 0.2, 0.35)
+end
+ring(pos, RED, 4, 30, 0.5)
+shell(pos, RED, 18, 0.45)
+ghost(RED, 0.4)
+sfx(S.glass, 0.9, 0.9)
+sfx(S.slash, 1, 0.8)
+shake(0.7, 0.3)
+end,
+},
+ult = {
+function(r) -- Fuga: Open (Sunset)
+pose("point", 1.3)
+banner("FUGA", ORANGE, 1.3)
+local orb = part(B, V3(1, 1, 1) * 2, ORANGE, CF(fwd(r, 3, 1.5)), 0.1, 2)
+tween(orb, 0.55, { Size = V3(1, 1, 1) * 5 })
+fireFX(orb, 80, 4)
+glow(orb, ORANGE, 30, 4)
+sfx(S.bass, 1.2, 0.7)
+task.wait(0.6)
+orb.Transparency = 1
+sfx(S.rocket, 1.4, 0.55)
+projectile(CFrame.lookAt(fwd(r, 3, 1.5), fwd(r, 30, 1.5)), ORANGE, 7, 130, 0.55, function(pos)
+burst(pos, ORANGE, 50, 0.9)
+ring(pos, ORANGE, 8, 80, 0.8)
+local pil = part(K, V3(6, 4, 6), ORANGE, CF(pos + V3(0, 2, 0)), 0.2, 1.4)
+tween(pil, 0.5, { Size = V3(18, 60, 18), CFrame = CF(pos + V3(0, 30, 0)) })
+task.delay(0.5, function() tween(pil, 0.6, { Transparency = 1 }) end)
+rocks(pos, 20, 55)
+flash(ORANGE, 0.5, 0.65)
+sfx(S.boom, 1.6, 0.6)
+shake(1.8, 0.8)
+fov(10, 0.8)
+end)
+end,
+function(r) -- World Cutting Slash (Solar Cleave)
+pose("slash", 1)
+banner("WORLD CUTTING SLASH", WHT, 1.3)
+local look = r.CFrame.LookVector
+local T = fwd(r, 10, 3)
+arc(T, look, math.rad(-25), WHT, 22, -1.3, 1.3, 0.35, 6)
+task.delay(0.04, function() arc(T, look, math.rad(-25), RED, 22, -1.35, 1.35, 0.35, 3) end)
+sfx(S.lunge, 1.6, 0.5)
+sfx(S.glass, 1, 0.7)
+task.delay(0.3, function()
+local line = part(K, V3(2.4, 2.4, 160), WHT, r.CFrame * CF(0, 2, -82), 0, 1)
+tween(line, 0.7, { Transparency = 1, Size = V3(0.1, 0.1, 160) })
+for k = 1, 6 do task.delay(k * 0.04, function() local p = fwd(r, 12 + k * 22, -2.5) burst(p, RED, 14, 0.4) rocks(p, 4, 30) end) end
+flash(WHT, 0.4, 0.6)
+shake(1.8, 0.7)
+fov(12, 0.7)
+sfx(S.boom, 1.5, 0.6)
+end)
+end,
+function(r) -- Hell Fire: Furnace (Sunrise)
+pose("raise", 1.6)
+banner("HELL FIRE: FURNACE", ORANGE, 1.4)
+local T = fwd(r, 16, 0)
+sfx(S.bass, 1.4, 0.6)
+local pil = part(K, V3(2, 2, 2), ORANGE, CF(T + V3(0, 1, 0)), 0.15, 4)
+glow(pil, ORANGE, 50, 5)
+fireFX(pil, 120, 8)
+tween(pil, 0.8, { Size = V3(18, 70, 18), CFrame = CF(T + V3(0, 35, 0)) })
+task.delay(2.2, function() tween(pil, 0.8, { Transparency = 1 }) end)
+for k = 0, 5 do task.delay(k * 0.18, function() ring(T, ORANGE, 6, 60, 0.9) end) end
+shell(T + V3(0, 20, 0), ORANGE, 70, 0.9)
+rocks(T, 22, 50)
+shake(1.4, 1.4)
+fov(8, 1.2)
+end,
+function(r) -- Malevolent Shrine (Atomic Slash)
+pose("cross", 2)
+banner("DOMAIN EXPANSION: MALEVOLENT SHRINE", RED, 2.4)
+flash(RED, 1.2, 0.05)
+sfx(S.bass, 1.7, 0.4)
+sfx(S.glass, 1.2, 0.6)
+skyShift({ ambient = Color3.fromRGB(80, 0, 0), brightness = 0.4, clock = 0, density = 0.5, color = Color3.fromRGB(130, 0, 10), decay = Color3.fromRGB(60, 0, 0), haze = 3 }, 7)
+tint(Color3.fromRGB(255, 70, 70), -0.2, 0.35, 7)
 local pos = r.Position
 for k = 1, 4 do
 local a = k * math.pi / 2 + 0.6
-part(Enum.PartType.Block, V3(3, 34, 3), DARKRED, CFrame.new(pos + V3(math.cos(a) * 22, 15, math.sin(a) * 22)), 0.15, 6)
+part(K, V3(3, 40, 3), DARKRED, CF(pos + V3(math.cos(a) * 24, 18, math.sin(a) * 24)), 0.1, 8)
 end
-ring(pos, RED, 6, 80, 1)
-for k = 1, 22 do
-task.delay(k * 0.13, function()
-local rr = rootp()
-local c = rr and rr.Position or pos
-local a, d = math.random() * math.pi * 2, math.random(3, 22)
-slash(c + V3(math.cos(a) * d, math.random(0, 8), math.sin(a) * d), k % 3 == 0 and WHT or RED, math.random(10, 22), 0.25, 0.3)
-if k % 3 == 0 then sfx(S.slash, 0.6, 0.9 + math.random() * 0.6) end
+part(K, V3(40, 3, 40), DARKRED, CF(pos + V3(0, 40, 0)), 0.1, 8)
+part(K, V3(24, 3, 24), DARK, CF(pos + V3(0, 44, 0)), 0.1, 8)
+ring(pos, RED, 6, 100, 1.1)
+for k = 1, 44 do
+task.delay(k * 0.08, function()
+local c = r.Parent and r.Position or pos
+local a, d = RNG:NextNumber(0, math.pi * 2), RNG:NextNumber(3, 28)
+slash(c + V3(math.cos(a) * d, RNG:NextNumber(0, 10), math.sin(a) * d), k % 3 == 0 and WHT or RED, RNG:NextInteger(12, 26), 0.28, 0.3)
+if k % 3 == 0 then sfx(S.slash, 0.6, 0.9 + RNG:NextNumber(0, 0.6)) end
+if k % 11 == 0 then arc(c + V3(0, 4, -8), V3(RNG:NextNumber(-1, 1), 0, RNG:NextNumber(-1, 1)).Unit, RNG:NextNumber(-1, 1), RED, 16, -1.2, 1.2, 0.3, 2.5) end
 end)
 end
-shake(0.9, 3)
+shake(0.9, 3.5)
+fov(10, 1.5)
 end,
+},
 }
+
 SETS.Saiyan = {
-label = "Saiyan - Ki Warrior", list = "M1 ki punch | 1 Kamehameha | 2 Ki Barrage | 3 Instant Transmission | 4 Super Saiyan",
-cd = { 0.2, 4, 3, 2.5, 12 },
-[0] = function(r)
-local pos = (r.CFrame * CFrame.new(0, 0.5, -3.5)).Position
-burst(pos, GOLD, 4, 0.25)
+label = "Saiyan - Ki Warrior", char = "Destructive Cyborg", aura = GOLD,
+list = "USE CHARACTER: Destructive Cyborg (Genos)\nBase: 1 Ki Barrage - 2 Kaioken Burst - 3 Kamehameha - 4 Instant Transmission\nUlt: 1 Lightning Kick - 2 Ultra Instinct Rush - 3 Final Flash - 4 Spirit Bomb",
+bcd = { 0.18, 1.2, 1.5, 2.5, 1.5 }, ucd = { 0.18, 2, 2, 4, 8 },
+enter = function(r)
+flash(GOLD, 0.8, 0.2)
+banner("SUPER SAIYAN", GOLD, 1.6)
+sfx(S.bass, 1.4, 0.7)
+sfx(S.whoosh, 1.2, 0.5)
+ring(r.Position, GOLD, 6, 64, 0.9)
+for _ = 1, 6 do bolt(r.Position + V3(RNG:NextNumber(-10, 10), 28, RNG:NextNumber(-10, 10)), r.Position + V3(RNG:NextNumber(-3, 3), 0, RNG:NextNumber(-3, 3)), GOLD, 0.35, 0.3) end
+ghost(GOLD, 0.6, 0.4)
+shake(1, 0.8)
+fov(10, 1)
+end,
+m1 = function(r, u)
+local pos = fwd(r, 3.5, 0.5)
+burst(pos, GOLD, u and 7 or 4, 0.25)
+if u then bolt(pos + V3(RNG:NextNumber(-3, 3), 3, 0), pos, GOLD, 0.2, 0.15, 4) end
 sfx(S.ping, 0.5, 1.8)
 end,
-[1] = function(r)
-anim("point", 0.9, 2)
+base = {
+function(r) -- Ki Barrage (Machine Gun Blows)
+pose("barrage", 1.1)
+for k = 1, 14 do
+task.delay(k * 0.07, function()
+local hand = (r.CFrame * CF(k % 2 == 0 and 1.5 or -1.5, 1.2, -3)).Position
+local dirCF = r.CFrame * CFrame.Angles(math.rad(RNG:NextInteger(-6, 6)), math.rad(RNG:NextInteger(-7, 7)), 0)
+sfx(S.ping, 0.4, 1.3 + RNG:NextNumber(0, 0.5))
+projectile(CFrame.lookAt(hand, hand + dirCF.LookVector), GOLD, 1.8, 70, 0.4, function(pos) burst(pos, GOLD, 6, 0.3) end)
+end)
+end
+end,
+function(r) -- Kaioken Burst (Ignition Burst)
+pose("point", 0.6)
+local pos = r.Position
+shell(pos, RED, 16, 0.5)
+ring(pos, RED, 4, 34, 0.5)
+ghost(RED, 0.4)
+for _ = 1, 10 do
+local c = r.CFrame * CF(RNG:NextNumber(-5, 5), RNG:NextNumber(-2, 4), RNG:NextNumber(3, 9))
+local l = part(K, V3(0.15, 0.15, 14), RED, c, 0.2, 0.5)
+tween(l, 0.4, { Transparency = 1, Size = V3(0.02, 0.02, 14) })
+end
+sfx(S.whoosh, 1.2, 1.1)
+sfx(S.rocket, 0.8, 1.3)
+fov(10, 0.6)
+shake(0.6, 0.3)
+end,
+function(r) -- Kamehameha (Blitz Shot)
+pose("palm", 1.8)
+banner("KAMEHAMEHA", CYAN, 1.2)
+local c = fwd(r, 3, 1.2)
+local orb = part(B, V3(1, 1, 1), CYAN, CF(c), 0, 3)
+tween(orb, 0.9, { Size = V3(1, 1, 1) * 6 })
+glow(orb, CYAN, 30, 4)
+local field = part(B, V3(1, 1, 1) * 16, CYAN, CF(c), 1, 3)
+local e = pullFX(field, CYAN, 90)
 sfx(S.whoosh, 1, 0.9)
-local cf = r.CFrame * CFrame.new(0, 0.5, -3)
-local orb = part(Enum.PartType.Ball, V3(1, 1, 1), CYAN, cf, 0, 3)
-tween(orb, 0.9, { Size = V3(1, 1, 1) * 5 })
-sparks(orb, CYAN, 40, 12, 0.8)
+sfx(S.ping, 0.8, 0.5)
 task.wait(0.95)
-local r2 = rootp()
-if not r2 then return end
-local c2 = r2.CFrame
-local beam = part(Enum.PartType.Block, V3(4, 4, 90), CYAN, c2 * CFrame.new(0, 0.5, -48), 0.05, 2)
-tween(beam, 1.2, { Size = V3(0.3, 0.3, 90), Transparency = 1 })
+e.Enabled = false
 tween(orb, 0.3, { Transparency = 1 })
 sfx(S.rocket, 1.5, 0.6)
 sfx(S.boom, 1, 0.9)
-shake(1, 0.9)
-local endPos = (c2 * CFrame.new(0, 0.5, -93)).Position
-burst(endPos, CYAN, 24, 0.7)
-ring(endPos, CYAN, 6, 50, 0.7)
+shake(1.1, 1)
+fov(8, 1.1)
+local endPos = beam(r, 100, CYAN, WHT, 6, 1.1)
+burst(endPos, CYAN, 30, 0.7)
+ring(endPos, CYAN, 6, 56, 0.7)
+rocks(endPos, 12, 40)
 end,
-[2] = function(r)
-anim("wave", 1.6, 1.2)
-for k = 1, 10 do
-task.delay(k * 0.07, function()
-local rr = rootp()
-if not rr then return end
-local cf = rr.CFrame * CFrame.new(math.random(-3, 3), 1 + math.random(0, 2), -3) * CFrame.Angles(math.rad(math.random(-6, 6)), math.rad(math.random(-8, 8)), 0)
-sfx(S.ping, 0.4, 1.3 + math.random() * 0.5)
-projectile(cf, GOLD, 1.6, 60, 0.4, function(pos) burst(pos, GOLD, 5, 0.3) end)
-end)
-end
-end,
-[3] = function(r)
-anim("tilt", 1.5, 0.8)
+function(r) -- Instant Transmission (Jet Dive)
+pose("point", 0.5)
 flash(WHT, 0.5, 0.35)
 sfx(S.ping, 1.2, 0.6)
-sfx(S.whoosh, 0.8, 1.6)
+sfx(S.whoosh, 0.9, 1.6)
 local pos = r.Position
+ghost(WHT, 0.5, 0.35)
 burst(pos, WHT, 10, 0.4)
-ring(pos, CYAN, 4, 24, 0.5)
+ring(pos, CYAN, 4, 26, 0.5)
 task.delay(0.12, function()
-local rr = rootp()
-if not rr then return end
-burst((rr.CFrame * CFrame.new(0, 0, -20)).Position, WHT, 8, 0.4)
+ghost(CYAN, 0.45, 0.4, r.CFrame.LookVector * 14)
+burst(fwd(r, 20, 0), WHT, 8, 0.4)
 end)
 end,
-[4] = function(r)
-anim("cheer", 0.9, 2)
-flash(GOLD, 1, 0.1)
-sfx(S.bass, 1.5, 0.7)
-sfx(S.whoosh, 1.2, 0.5)
-tint(Color3.fromRGB(255, 240, 170), 0.2, 0.15, 5)
-shake(1.2, 1.2)
-ring(r.Position, GOLD, 6, 60, 1)
-local p = part(Enum.PartType.Ball, V3(1, 1, 1), GOLD, r.CFrame, 1, 12)
-p.Anchored = false
-local w = Instance.new("WeldConstraint")
-local hrp = r
-p.CFrame = hrp.CFrame
-w.Part0, w.Part1, w.Parent = hrp, p, p
-local e = sparks(p, GOLD, 0, 12, 1.4)
-e.Rate = 70
-e.Lifetime = NumberRange.new(0.5, 1.1)
-e.Acceleration = V3(0, 14, 0)
-local l = Instance.new("PointLight")
-l.Color, l.Range, l.Brightness = GOLD, 28, 3
-l.Parent = p
-task.delay(9, function() e.Enabled = false l.Enabled = false end)
+},
+ult = {
+function(r) -- Super Saiyan Lightning Kick (Thunder Kick)
+pose("kick", 0.9)
+banner("LIGHTNING KICK", GOLD, 1.1)
+local T = fwd(r, 7, 1)
+for k = 1, 5 do task.delay(k * 0.05, function() bolt(T + V3(RNG:NextNumber(-8, 8), 40, RNG:NextNumber(-8, 8)), T + V3(RNG:NextNumber(-2, 2), 0, RNG:NextNumber(-2, 2)), GOLD, 0.45, 0.3) end) end
+ring(r.CFrame * CF(0, 1, -5), GOLD, 4, 38, 0.5, true)
+burst(T, GOLD, 24, 0.5)
+ghost(GOLD, 0.5, 0.4)
+sfx(S.boom, 1.2, 1)
+sfx(S.lunge, 1.2, 0.8)
+shake(1.2, 0.4)
+fov(8, 0.5)
 end,
+function(r) -- Ultra Instinct Rush (Speedblitz Dropkick)
+pose("kick", 1)
+banner("ULTRA INSTINCT", SILV, 1.2)
+flash(SILV, 0.5, 0.55)
+for k = 1, 6 do
+task.delay(k * 0.07, function()
+ghost(SILV, 0.45, 0.5, r.CFrame.LookVector * k * 4)
+sfx(S.whoosh, 0.6, 1.4 + k * 0.05)
+end)
+end
+for _ = 1, 12 do
+local c = r.CFrame * CF(RNG:NextNumber(-6, 6), RNG:NextNumber(-3, 5), RNG:NextNumber(2, 10))
+local l = part(K, V3(0.15, 0.15, 18), SILV, c, 0.2, 0.6)
+tween(l, 0.5, { Transparency = 1, Size = V3(0.02, 0.02, 18) })
+end
+ring(r.Position, SILV, 4, 40, 0.6)
+fov(14, 0.8)
+shake(0.8, 0.5)
+end,
+function(r) -- Final Flash (Flamewave Cannon)
+pose("palm", 2)
+banner("FINAL FLASH", GOLD, 1.4)
+local c = fwd(r, 3, 1.2)
+local orb = part(B, V3(1, 1, 1) * 2, GOLD, CF(c), 0, 3.2)
+tween(orb, 0.9, { Size = V3(1, 1, 1) * 9 })
+glow(orb, GOLD, 40, 5)
+local field = part(B, V3(1, 1, 1) * 24, GOLD, CF(c), 1, 3.2)
+local e = pullFX(field, GOLD, 140)
+sfx(S.bass, 1.4, 0.8)
+shake(0.5, 0.9)
+task.wait(1)
+e.Enabled = false
+tween(orb, 0.3, { Transparency = 1 })
+sfx(S.rocket, 1.6, 0.5)
+sfx(S.boom, 1.2, 0.7)
+tint(Color3.fromRGB(255, 240, 160), 0.2, 0.15, 2)
+shake(1.6, 1.2)
+fov(12, 1.2)
+local endPos = beam(r, 170, GOLD, WHT, 10, 1.3)
+burst(endPos, GOLD, 50, 0.9)
+ring(endPos, GOLD, 8, 90, 0.9)
+rocks(endPos, 20, 50)
+flash(WHT, 0.5, 0.6)
+end,
+function(r) -- Spirit Bomb (Incinerate)
+pose("raise", 2.7)
+banner("SPIRIT BOMB", CYAN, 1.8)
+local top = r.Position + V3(0, 32, 0)
+local orb = part(B, V3(1, 1, 1) * 2, CYAN, CF(top), 0, 5)
+glow(orb, CYAN, 70, 5)
+tween(orb, 2, { Size = V3(1, 1, 1) * 28 })
+local field = part(B, V3(1, 1, 1) * 60, CYAN, CF(top), 1, 4)
+local e = pullFX(field, WHT, 260)
+sfx(S.bass, 1.5, 0.5)
+for k = 0, 8 do task.delay(k * 0.22, function() ring(top, CYAN, 40, 4, 0.6) sfx(S.ping, 0.5, 0.5 + k * 0.05) end) end
+shake(0.5, 2)
+task.wait(2.2)
+e.Enabled = false
+local T = fwd(r, 60, 0)
+sfx(S.whoosh, 1.4, 0.5)
+tween(orb, 0.55, { CFrame = CF(T + V3(0, 8, 0)) }, Enum.EasingStyle.Linear)
+task.wait(0.55)
+orb.Transparency = 1
+burst(T, CYAN, 90, 1.2)
+shell(T, WHT, 120, 1.2)
+ring(T, CYAN, 10, 130, 1.1)
+ring(T, WHT, 6, 80, 0.9)
+rocks(T, 30, 60)
+for _ = 1, 6 do bolt(T + V3(RNG:NextNumber(-15, 15), 50, RNG:NextNumber(-15, 15)), T, CYAN, 0.8, 0.4) end
+flash(WHT, 1, 0.1)
+sfx(S.boom, 1.8, 0.4)
+shake(2.2, 1.2)
+fov(16, 1.2)
+end,
+},
+}
+
+
+-- ===== v40.29 NEW MOVESETS: Hero Hunter, Wild Psychic, Deadly Ninja (every move 1-4, base and ult, looks different) =====
+SETS.Breath = {
+label = "Tanjiro - Breathing", char = "Hero Hunter", aura = TEAL,
+list = "USE CHARACTER: Hero Hunter (Garou)\nBase: 1 Water Wheel - 2 Whirlpool - 3 Dead Calm - 4 Flowing Dash\nUlt: 1 Hinokami Dance - 2 Thunderclap Flash - 3 Waterfall Basin - 4 Sun Halo Dragon",
+bcd = { 0.18, 1.2, 1.6, 2, 1.5 }, ucd = { 0.18, 2, 2, 3, 7 },
+enter = function(r)
+flash(ORANGE, 0.6, 0.4)
+banner("SUN BREATHING: TOTAL CONCENTRATION", ORANGE, 1.6)
+sfx(S.bass, 1.2, 0.8)
+ring(r.Position, ORANGE, 6, 50, 0.9)
+ring(r.Position, TEAL, 4, 34, 0.7)
+for k = 0, 5 do task.delay(k * 0.08, function() burst(r.Position + V3(RNG:NextNumber(-6, 6), RNG:NextNumber(0, 6), RNG:NextNumber(-6, 6)), ORANGE, 5, 0.4) end) end
+ghost(ORANGE, 0.6, 0.4)
+shake(0.7, 0.6)
+fov(8, 0.8)
+end,
+m1 = function(r, u, n)
+local pos = fwd(r, 3.5, 0.8)
+burst(pos, u and ORANGE or TEAL, u and 6 or 4, 0.22)
+end,
+base = {
+function(r) -- Water Wheel (Flowing Water)
+pose("spin", 0.6)
+local T = fwd(r, 2.5, 1.2)
+sfx(S.slash, 0.9, 0.9)
+for k = 0, 2 do task.delay(k * 0.09, function() arc(T, r.CFrame.LookVector, math.rad(k * 60), TEAL, 5, 0, math.pi * 2, 0.3, 1.4) end) end
+ring(r.Position - V3(0, 2.5, 0), TEAL, 4, 26, 0.5)
+end,
+function(r) -- Whirlpool (Lethal Whirlwind)
+pose("palm", 1)
+local c = fwd(r, 7, 1.5)
+local field = part(B, V3(1, 1, 1) * 22, TEAL, CF(c), 1, 2)
+local e = pullFX(field, TEAL, 120)
+task.delay(1, function() e.Enabled = false end)
+for k = 0, 4 do task.delay(k * 0.14, function() ring(c - V3(0, 1.5, 0), TEAL, 22 - k * 3, 6 + k * 2, 0.7) end) end
+sfx(S.whoosh, 1, 0.8)
+task.delay(1, function() burst(c, TEAL, 10, 0.4) shake(0.4, 0.3) end)
+end,
+function(r) -- Dead Calm (Hunter's Grasp)
+pose("guard", 1.2)
+banner("DEAD CALM", TEAL, 0.9)
+shell(r.Position, TEAL, 14, 1.2)
+ring(r.Position, WHT, 3, 20, 0.8)
+sfx(S.glass, 0.6, 1.2)
+ghost(TEAL, 0.8, 0.5)
+end,
+function(r) -- Flowing Dash (Prey's Peril)
+pose("point", 0.4)
+streak(r, TEAL, 32, 1.4)
+ghost(TEAL, 0.4, 0.4)
+local e = fwd(r, 32, 1)
+task.delay(0.12, function()
+burst(e, TEAL, 9, 0.4)
+ring(CF(e, e + r.CFrame.LookVector), TEAL, 3, 24, 0.5, true)
+end)
+sfx(S.whoosh, 1.1, 1.3)
+fov(8, 0.4)
+end,
+},
+ult = {
+function(r) -- Hinokami Dance (Water Stream Transformation)
+pose("barrage", 1.3)
+banner("HINOKAMI KAGURA: DANCE", ORANGE, 1.4)
+local T = fwd(r, 3, 1.3)
+for k = 0, 8 do
+task.delay(k * 0.1, function()
+arc(T, r.CFrame.LookVector, math.rad(RNG:NextInteger(0, 180)), k % 2 == 0 and ORANGE or RED, 5.5, -1.6, 1.6, 0.18, 1.5)
+sfx(S.slash, 0.6, 0.8 + k * 0.08)
+burst(T + V3(RNG:NextNumber(-3, 3), RNG:NextNumber(-1, 3), 0), ORANGE, 5, 0.25)
+end)
+end
+task.delay(1, function() ring(T, ORANGE, 4, 40, 0.6) shake(0.8, 0.4) end)
+end,
+function(r) -- Thunderclap Flash (Rock Splitting)
+pose("point", 0.5)
+streak(r, GOLD, 70, 1.8)
+local a = r.Position + V3(0, 1, 0)
+local b = fwd(r, 70, 1)
+bolt(a, b, GOLD, 0.9, 0.35, 12)
+ghost(GOLD, 0.5, 0.3)
+flash(WHT, 0.4, 0.6)
+sfx(S.boom, 1.2, 1.2)
+task.delay(0.1, function() burst(b, GOLD, 22, 0.6) ring(b, GOLD, 4, 50, 0.6) shake(1, 0.5) end)
+end,
+function(r) -- Waterfall Basin (Earth Splitting)
+pose("raise", 1.3)
+banner("WATERFALL BASIN", TEAL, 1.2)
+local T = fwd(r, 10, 0)
+local col = part(CY, V3(44, 14, 14), TEAL, CF(T + V3(0, 30, 0)) * CFrame.Angles(0, 0, math.pi / 2), 0.2, 2)
+tween(col, 0.45, { CFrame = CF(T + V3(0, 2, 0)) * CFrame.Angles(0, 0, math.pi / 2) }, Enum.EasingStyle.Quad)
+sfx(S.whoosh, 1.2, 0.6)
+task.wait(0.45)
+tween(col, 0.9, { Transparency = 1, Size = V3(10, 4, 4) })
+shell(T, TEAL, 40, 0.9)
+ring(T, TEAL, 6, 80, 0.9)
+ring(T, WHT, 4, 50, 0.7)
+rocks(T, 16, 40)
+sfx(S.boom, 1.5, 0.7)
+shake(1.6, 0.9)
+end,
+function(r) -- Sun Halo Dragon (new 4th ult, drawn as a fire dragon)
+pose("raise", 1.6)
+banner("SUN HALO DRAGON DANCE", ORANGE, 1.8)
+local o = (r.CFrame * CF(0, 3, 4)).Position
+for k = 0, 3 do task.delay(k * 0.1, function() ring(CFrame.lookAt(o, o + r.CFrame.LookVector), ORANGE, 4, 30 + k * 8, 0.9, true) end) end
+sfx(S.bass, 1.3, 0.9)
+task.wait(0.5)
+for k = 1, 9 do
+task.delay(k * 0.07, function()
+local start = (r.CFrame * CF(math.sin(k) * 6, 2 + math.cos(k * 1.3) * 3, -3)).Position
+local dir = (fwd(r, 90, 2) - start).Unit
+projectile(CFrame.lookAt(start, start + dir), k == 9 and WHT or ORANGE, 5 - k * 0.2, 90, 0.7, function(p) burst(p, ORANGE, 8, 0.4) end)
+end)
+end
+task.delay(1.2, function() local e = fwd(r, 90, 2) burst(e, ORANGE, 36, 0.9) ring(e, ORANGE, 6, 90, 0.9) rocks(e, 14, 45) shake(1.8, 0.9) end)
+fov(14, 1.2)
+end,
+},
+}
+
+SETS.Esper = {
+label = "Esper - Psychic Storm", char = "Wild Psychic", aura = GRN,
+list = "USE CHARACTER: Wild Psychic (Tatsumaki)\nBase: 1 Psychic Pull - 2 Debris Storm - 3 Stone Coffin - 4 Mind Push\nUlt: 1 Cosmic Comet - 2 Ricochet Orbs - 3 Terrible Tornado - 4 Sky Snatch",
+bcd = { 0.18, 1.2, 1.8, 2, 1.5 }, ucd = { 0.18, 2, 2.5, 3, 7 },
+enter = function(r)
+flash(GRN, 0.6, 0.4)
+banner("PSYCHIC AWAKENING", GRN, 1.6)
+sfx(S.bass, 1.2, 0.7)
+shell(r.Position, GRN, 26, 1)
+ring(r.Position, GRN, 6, 60, 0.9)
+for k = 0, 6 do task.delay(k * 0.07, function() ring(r.Position + V3(0, k * 1.5, 0), GRN, 8, 20, 0.6) end) end
+ghost(GRN, 0.6, 0.4)
+shake(0.8, 0.7)
+fov(8, 0.9)
+end,
+m1 = function(r, u, n)
+local pos = fwd(r, 3.5, 1)
+burst(pos, GRN, u and 6 or 4, 0.22)
+if u then pullFX(part(B, V3(1, 1, 1), GRN, CF(pos), 1, 0.4), GRN, 40) end
+end,
+base = {
+function(r) -- Psychic Pull (Crushing Pull)
+pose("palm", 1)
+local c = fwd(r, 14, 2)
+local orb = part(B, V3(1, 1, 1) * 2, GRN, CF(c), 0.1, 2)
+glow(orb, GRN, 24, 3)
+tween(orb, 0.8, { Size = V3(1, 1, 1) * 7 })
+local field = part(B, V3(1, 1, 1) * 22, GRN, CF(c), 1, 2)
+local e = pullFX(field, GRN, 100)
+sfx(S.whoosh, 0.9, 0.7)
+task.wait(0.85)
+e.Enabled = false
+burst(c, GRN, 12, 0.5)
+ring(c, GRN, 4, 30, 0.5)
+shake(0.5, 0.3)
+end,
+function(r) -- Debris Storm (Windstorm Fury)
+pose("raise", 1.3)
+rocks(r.Position, 14, 36)
+local t0 = os.clock()
+local orbs = {}
+for k = 1, 6 do orbs[k] = part(B, V3(1.6, 1.6, 1.6), STONE, CF(r.Position), 0, 2, Enum.Material.Slate) end
+task.spawn(function()
+while os.clock() - t0 < 1.3 do
+local t = os.clock() - t0
+for k, o in ipairs(orbs) do
+local a = t * 7 + k * math.pi / 3
+o.CFrame = CF(r.Position + V3(math.cos(a) * 7, 1 + t * 3 + math.sin(a * 2), math.sin(a) * 7))
+end
+RunService.Heartbeat:Wait()
+end
+for _, o in ipairs(orbs) do tween(o, 0.3, { Transparency = 1 }) end
+end)
+sfx(S.whoosh, 1, 0.6)
+end,
+function(r) -- Stone Coffin
+pose("cross", 1.2)
+banner("STONE COFFIN", GRN, 1)
+local c = fwd(r, 12, 0)
+for k = 0, 5 do
+local slab = part(K, V3(6, 14, 1.6), STONE, CF(c) * CFrame.Angles(0, k * math.pi / 3, 0) * CF(0, -8, -5) * CFrame.Angles(0.5, 0, 0), 0, 2, Enum.Material.Slate)
+tween(slab, 0.35, { CFrame = CF(c) * CFrame.Angles(0, k * math.pi / 3, 0) * CF(0, 6, -5) * CFrame.Angles(0.12, 0, 0) })
+task.delay(1.4, function() tween(slab, 0.4, { Transparency = 1 }) end)
+end
+rocks(c, 12, 30)
+ring(c, GRN, 4, 26, 0.6)
+sfx(S.boom, 1, 0.8)
+shake(0.7, 0.4)
+end,
+function(r) -- Mind Push (Expulsive Push)
+pose("point", 0.6)
+for k = 1, 5 do
+task.delay(k * 0.07, function()
+local p = (r.CFrame * CF(0, 1.5, -4 * k)).Position
+ring(CFrame.lookAt(p, p + r.CFrame.LookVector), GRN, 4, 14 + k * 5, 0.5, true)
+end)
+end
+sfx(S.rocket, 0.9, 1.2)
+local e = fwd(r, 24, 1.5)
+task.delay(0.35, function() burst(e, GRN, 12, 0.4) end)
+shake(0.6, 0.3)
+fov(6, 0.4)
+end,
+},
+ult = {
+function(r) -- Cosmic Comet (Cosmic Strike)
+pose("raise", 1.4)
+banner("COSMIC STRIKE", GRN, 1.3)
+local start = r.Position + V3(0, 34, 0) + r.CFrame.LookVector * -10
+local target = fwd(r, 70, 0)
+local orb = part(B, V3(1, 1, 1) * 2, GRN, CF(start), 0, 3)
+glow(orb, GRN, 40, 4)
+tween(orb, 0.9, { Size = V3(1, 1, 1) * 12 })
+sfx(S.whoosh, 1.3, 0.5)
+task.wait(0.9)
+orb.Transparency = 1
+projectile(CFrame.lookAt(start, target), GRN, 11, (target - start).Magnitude, 0.6, function(p)
+burst(p, GRN, 36, 0.9)
+ring(p, GRN, 6, 90, 0.9)
+ring(p, WHT, 4, 60, 0.7)
+rocks(p, 20, 50)
+flash(GRN, 0.5, 0.5)
+sfx(S.boom, 1.6, 0.6)
+shake(1.8, 0.9)
+end)
+end,
+function(r) -- Ricochet Orbs (Psychic Ricochet)
+pose("point", 0.9)
+banner("PSYCHIC RICOCHET", GRN, 1.2)
+local pts = { fwd(r, 45, 4, -22), fwd(r, 60, 3, 18), fwd(r, 36, 6, -8), fwd(r, 75, 2, 0) }
+local from = (r.CFrame * CF(0, 1.5, -3)).Position
+local function hop(i, a)
+if i > #pts then return end
+local b = pts[i]
+projectile(CFrame.lookAt(a, b), i % 2 == 0 and WHT or GRN, 3.4, (b - a).Magnitude, 0.25, function(p)
+burst(p, GRN, 11, 0.4)
+sfx(S.ping, 0.8, 0.7 + i * 0.2)
+hop(i + 1, p)
+end)
+end
+hop(1, from)
+sfx(S.whoosh, 0.8, 1.1)
+end,
+function(r) -- Terrible Tornado
+pose("spin", 2)
+banner("TERRIBLE TORNADO", GRN, 1.4)
+local c = fwd(r, 12, 0)
+for k = 0, 9 do
+task.delay(k * 0.1, function() ring(c + V3(0, k * 4, 0), GRN, 6 + k * 2, 14 + k * 5, 1.1) end)
+end
+local pillar = part(CY, V3(44, 6, 6), GRN, CF(c + V3(0, 22, 0)) * CFrame.Angles(0, 0, math.pi / 2), 0.7, 2)
+tween(pillar, 1.6, { Size = V3(44, 30, 30), Transparency = 1 })
+rocks(c, 24, 55)
+sfx(S.whoosh, 1.5, 0.5)
+sfx(S.bass, 1, 0.7)
+shake(1.2, 1.4)
+end,
+function(r) -- Sky Snatch
+pose("raise", 1.5)
+banner("SKY SNATCH", GRN, 1.4)
+local c = fwd(r, 14, 0)
+local col = part(CY, V3(90, 10, 10), GRN, CF(c + V3(0, 45, 0)) * CFrame.Angles(0, 0, math.pi / 2), 0.4, 2.2)
+tween(col, 1.6, { Size = V3(90, 22, 22), Transparency = 1 })
+for k = 0, 6 do task.delay(k * 0.12, function() ring(c, GRN, 6, 60, 0.9) end) end
+shell(c, GRN, 50, 1.4)
+flash(WHT, 0.8, 0.7)
+sfx(S.bass, 1.5, 0.5)
+shake(1.4, 1.4)
+fov(12, 1.4)
+end,
+},
+}
+
+SETS.Shadow = {
+label = "Shadow - Night Blade", char = "Deadly Ninja", aura = VIOLET,
+list = "USE CHARACTER: Deadly Ninja (Sonic)\nBase: 1 Shuriken Scatter - 2 Whirlwind Kick - 3 Explosive Star - 4 Flash Strike\nUlt: 1 Carnage - 2 Twin Blade X - 3 Clone Barrage - 4 Moonlit Execution",
+bcd = { 0.15, 1, 1.4, 2, 1.2 }, ucd = { 0.15, 2, 2, 3, 7 },
+enter = function(r)
+flash(VIOLET, 0.6, 0.4)
+banner("SHADOW MODE", VIOLET, 1.5)
+sfx(S.bass, 1.2, 0.9)
+ring(r.Position, VIOLET, 6, 56, 0.9)
+for k = 1, 4 do task.delay(k * 0.1, function() ghost(VIOLET, 0.5, 0.5, V3(RNG:NextNumber(-5, 5), 0, RNG:NextNumber(-5, 5))) end) end
+shake(0.7, 0.6)
+fov(8, 0.8)
+end,
+m1 = function(r, u, n)
+local pos = fwd(r, 3.5, 0.8)
+burst(pos, u and WHT or VIOLET, u and 6 or 4, 0.2)
+end,
+base = {
+function(r) -- Shuriken Scatter (Scatter)
+pose("point", 0.5)
+sfx(S.slash, 0.8, 1.6)
+for a = -30, 30, 10 do
+local cf = r.CFrame * CF(0, 1.3, -3) * CFrame.Angles(0, math.rad(a), 0)
+projectile(cf, SILV, 1.1, 60, 0.35, function(p) burst(p, SILV, 3, 0.2) end)
+end
+end,
+function(r) -- Whirlwind Kick
+pose("kick", 0.6)
+local c = r.Position + V3(0, 1.5, 0)
+for k = 0, 1 do task.delay(k * 0.15, function() arc(c, r.CFrame.LookVector, math.rad(90), VIOLET, 5, 0, math.pi * 2, 0.35, 1.3) end) end
+ring(r.Position - V3(0, 2.5, 0), VIOLET, 4, 24, 0.5)
+sfx(S.whoosh, 0.9, 1.4)
+end,
+function(r) -- Explosive Star (Explosive Shuriken)
+pose("point", 0.5)
+local cf = r.CFrame * CF(0, 1.3, -3)
+projectile(cf, SILV, 3, 70, 0.5, function(p)
+burst(p, ORANGE, 16, 0.6)
+ring(p, ORANGE, 4, 36, 0.6)
+rocks(p, 8, 30)
+sfx(S.boom, 1.1, 0.9)
+shake(0.9, 0.4)
+end)
+sfx(S.rocket, 0.7, 1.5)
+end,
+function(r) -- Flash Strike
+pose("slash", 0.4)
+streak(r, VIOLET, 28, 1)
+ghost(VIOLET, 0.4, 0.4)
+local e = fwd(r, 28, 1.2)
+task.delay(0.1, function()
+for _ = 1, 3 do slash(e, WHT, 8, 0.4, 0.2) end
+burst(e, VIOLET, 10, 0.3)
+ring(CF(e, e + r.CFrame.LookVector), VIOLET, 3, 22, 0.5, true)
+end)
+sfx(S.lunge, 1, 1.2)
+fov(7, 0.4)
+end,
+},
+ult = {
+function(r) -- Carnage
+pose("barrage", 1.4)
+banner("CARNAGE", RED, 1.2)
+local c = fwd(r, 6, 2)
+for k = 0, 14 do
+task.delay(k * 0.07, function()
+local p = c + V3(RNG:NextNumber(-5, 5), RNG:NextNumber(-3, 4), RNG:NextNumber(-5, 5))
+slash(p, k % 2 == 0 and RED or WHT, 10, 0.5, 0.2)
+if k % 3 == 0 then burst(p, RED, 5, 0.25) sfx(S.slash, 0.6, 0.8 + RNG:NextNumber(0, 0.8)) end
+end)
+end
+ghost(RED, 1, 0.4)
+task.delay(1.1, function() ring(c, RED, 4, 40, 0.6) shake(1, 0.5) end)
+end,
+function(r) -- Twin Blade X (Twin Blade)
+pose("cross", 0.7)
+banner("TWIN BLADE", SILV, 1)
+local T = fwd(r, 5, 1.5)
+local look = r.CFrame.LookVector
+arc(T, look, math.rad(45), SILV, 7, -1.5, 1.5, 0.22, 1.8)
+task.delay(0.12, function() arc(T, look, math.rad(-45), VIOLET, 7, 1.5, -1.5, 0.22, 1.8) end)
+task.delay(0.3, function()
+burst(T, WHT, 16, 0.5)
+ring(CF(T, T + look), SILV, 4, 46, 0.6, true)
+sfx(S.boom, 1, 1.1)
+shake(1, 0.4)
+end)
+sfx(S.slash, 1, 0.9)
+end,
+function(r) -- Clone Barrage
+pose("spin", 1.2)
+banner("SHADOW CLONES", VIOLET, 1.1)
+for k = 1, 6 do
+task.delay(k * 0.12, function()
+ghost(VIOLET, 0.5, 0.5, V3(RNG:NextNumber(-7, 7), 0, RNG:NextNumber(-7, 0)))
+local p = fwd(r, RNG:NextNumber(6, 18), 1.5, RNG:NextNumber(-8, 8))
+slash(p, VIOLET, 9, 0.5, 0.2)
+burst(p, VIOLET, 7, 0.3)
+sfx(S.slash, 0.7, 0.7 + k * 0.12)
+end)
+end
+task.delay(0.95, function() ring(r.Position, VIOLET, 5, 60, 0.7) shake(0.9, 0.4) end)
+end,
+function(r) -- Moonlit Execution
+pose("raise", 1.6)
+banner("MOONLIT EXECUTION", SILV, 1.8)
+flash(DARK, 0.9, 0.2)
+sfx(S.bass, 1.4, 0.5)
+local mp = fwd(r, 50, 34)
+local moon = part(B, V3(1, 1, 1) * 4, SILV, CF(mp), 0.1, 3)
+glow(moon, SILV, 60, 3)
+tween(moon, 1.1, { Size = V3(1, 1, 1) * 34 })
+shell(mp, SILV, 44, 1.2)
+task.wait(1.1)
+streak(r, SILV, 55, 2)
+ghost(SILV, 0.5, 0.3)
+local e = fwd(r, 55, 1.5)
+local look = r.CFrame.LookVector
+arc(e, look, math.rad(45), WHT, 9, -1.5, 1.5, 0.2, 2.2)
+arc(e, look, math.rad(-45), VIOLET, 9, 1.5, -1.5, 0.2, 2.2)
+task.delay(0.2, function()
+burst(e, WHT, 30, 0.9)
+ring(e, SILV, 6, 80, 0.8)
+ring(CF(e, e + look), VIOLET, 4, 70, 0.8, true)
+flash(WHT, 0.8, 0.2)
+sfx(S.boom, 1.6, 0.6)
+shake(1.8, 0.9)
+fov(14, 0.9)
+end)
+tween(moon, 0.6, { Transparency = 1 })
+end,
+},
 }
 
 -- ===== hooking the game's own buttons =====
@@ -24231,18 +25316,68 @@ local KEYS = { [Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Thr
 local function fire(slot)
 if not TS.on then return end
 local set = SETS[TS.set]
-local fn = set and set[slot]
-if not fn then return end
+if not set then return end
+local u = TS.ult
+local cds = u and set.ucd or set.bcd
+local key = (u and "u" or "b") .. slot
 local now = os.clock()
-if now - (TS.last[slot] or 0) < set.cd[slot + 1] then return end
+if now - (TS.last[key] or 0) < cds[slot + 1] then return end
 local r = rootp()
 if not r then return end
-TS.last[slot] = now
-task.spawn(function() pcall(fn, r) end)
+local fn = slot == 0 and set.m1 or (u and set.ult or set.base)[slot]
+if not fn then return end
+TS.last[key] = now
+local cn = 0
+if slot == 0 then -- v40.29: M1 combo, hit 1-4 (resets after a pause)
+COMBO.n = (now - COMBO.t < 0.9) and (COMBO.n % 4 + 1) or 1
+COMBO.t = now
+cn = COMBO.n
+pcall(m1Combo, r, u, cn, set.aura)
+end
+task.spawn(function()
+local ok, e = pcall(fn, r, u, cn)
+if not ok then MOB.dev.warn("[HehHehMenu] TSB move error: " .. tostring(e)) end
+end)
+end
+local statusL, refresh
+local function poll()
+local id, u = detect()
+TS.charId = id
+local ultNow
+if id then ultNow = u else ultNow = os.clock() < TS.keyUlt end
+local set = SETS[TS.set]
+if ultNow ~= TS.ult then
+TS.ult = ultNow
+local r = rootp()
+if ultNow and r and set then pcall(set.enter, r) else setAura(false) end
+end
+if TS.ult and set then
+local r = rootp()
+if r and TS.auraRoot ~= r then setAura(true, set.aura) end
+end
+if TS.auto and id and CHARS[id].set and CHARS[id].set ~= TS.set then
+TS.set = CHARS[id].set
+if refresh then refresh() end
+end
+if statusL then
+local txt
+if id then
+txt = "Detected: " .. CHARS[id].name .. "  |  Ult: " .. (TS.ult and "ON" or "off") .. "  |  " .. (CHARS[id].set == TS.set and "this moveset FITS you" or (CHARS[id].set and ("pick the " .. CHARS[id].set .. " moveset for this character") or "no custom moveset for this character (effects still play)"))
+else
+txt = "Detected: none yet (equip a move / open the hotbar). Press your ult button and the ult versions turn on for " .. TS.ultLen .. "s."
+end
+if statusL.Text ~= txt then statusL.Text = txt end
+end
 end
 local function stopHooks()
+TS.loopTok += 1
 for _, c in ipairs(TS.conns) do pcall(function() c:Disconnect() end) end
 TS.conns = {}
+setAura(false)
+poseTok += 1
+restoreJ(TS.curJ)
+TS.curJ, TS.ult, TS.keyUlt = nil, false, 0
+if TS.padGui then pcall(function() TS.padGui:Destroy() end) TS.padGui = nil end
 end
 local function startHooks()
 stopHooks()
@@ -24253,18 +25388,21 @@ if i.UserInputType == Enum.UserInputType.MouseButton1 then
 if not gp then fire(0) end
 elseif i.UserInputType == Enum.UserInputType.Keyboard then
 local s = KEYS[i.KeyCode]
-if s then fire(s) end
+if s then
+fire(s)
+elseif i.KeyCode == Enum.KeyCode.G then
+TS.keyUlt = os.clock() + TS.ultLen -- fallback when your hotbar can't be read
+end
 end
 end))
-if IS_TOUCH then -- phones: the game's own hotbar buttons equip a tool, so the tool's place in the bar is the move number
+if IS_TOUCH then -- phones: the game's own hotbar buttons equip a tool; its place in the bar is the move number
 local function hook(tool)
 if not tool:IsA("Tool") then return end
 table.insert(TS.conns, tool.Equipped:Connect(function()
-local bp = player:FindFirstChildOfClass("Backpack")
 local list = {}
+local bp = player:FindFirstChildOfClass("Backpack")
 if bp then for _, t in ipairs(bp:GetChildren()) do if t:IsA("Tool") then table.insert(list, t.Name) end end end
-local ch = player.Character
-if ch then for _, t in ipairs(ch:GetChildren()) do if t:IsA("Tool") then table.insert(list, t.Name) end end end
+if player.Character then for _, t in ipairs(player.Character:GetChildren()) do if t:IsA("Tool") then table.insert(list, t.Name) end end end
 local idx = table.find(list, tool.Name)
 if idx and idx >= 1 and idx <= 4 then fire(idx) end
 end))
@@ -24275,17 +25413,66 @@ for _, t in ipairs(bp:GetChildren()) do hook(t) end
 table.insert(TS.conns, bp.ChildAdded:Connect(hook))
 end
 end
+if IS_TOUCH then -- v40.29: phones get M1 too (the game's own M1 / ult buttons are hooked, plus an HH M1 button)
+local hooked = setmetatable({}, { __mode = "k" })
+local function tryHook(o)
+if hooked[o] or not o:IsA("GuiButton") then return end
+local g = o:FindFirstAncestorOfClass("ScreenGui")
+if g and string.sub(g.Name, 1, 3) == "HH_" then return end
+local nm = string.lower(o.Name)
+if o:IsA("TextButton") then nm = nm .. "|" .. string.lower(o.Text) end
+if #o.Name <= 14 and (string.find(nm, "m1", 1, true) or string.find(nm, "attack", 1, true) or string.find(nm, "|punch", 1, true)) then
+hooked[o] = true
+table.insert(TS.conns, o.MouseButton1Down:Connect(function() fire(0) end))
+elseif string.find(nm, "ultimate", 1, true) or string.find(nm, "|ult", 1, true) or string.lower(o.Name) == "ult" then
+hooked[o] = true
+table.insert(TS.conns, o.MouseButton1Down:Connect(function() TS.keyUlt = os.clock() + TS.ultLen end))
+end
+end
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if pg then
+for _, o in ipairs(pg:GetDescendants()) do pcall(tryHook, o) end
+table.insert(TS.conns, pg.DescendantAdded:Connect(function(o) task.defer(pcall, tryHook, o) end))
+end
+if TS.pad and pg then
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "HH_TSB_M1", false, 40
+gui.Parent = pg
+local b = Instance.new("TextButton")
+b.Size, b.Position, b.AnchorPoint = UDim2.fromOffset(78, 78), UDim2.new(1, -150, 1, -190), Vector2.new(0.5, 0.5)
+b.BackgroundColor3, b.BackgroundTransparency = Color3.fromRGB(20, 22, 34), 0.35
+b.Text, b.TextColor3, b.Font, b.TextSize = "M1", Color3.new(1, 1, 1), Enum.Font.GothamBold, 24
+b.AutoButtonColor = false
+b.Parent = gui
+local cr = Instance.new("UICorner") cr.CornerRadius = UDim.new(1, 0) cr.Parent = b
+local st = Instance.new("UIStroke") st.Color, st.Thickness, st.Transparency = CYAN, 2.5, 0.15 st.Parent = b
+b.MouseButton1Down:Connect(function()
+fire(0)
+b.BackgroundTransparency = 0.05
+tween(b, 0.15, { BackgroundTransparency = 0.35 })
+end)
+TS.padGui = gui
+end
+end
+local my = TS.loopTok
+task.spawn(function()
+while TS.on and my == TS.loopTok do
+pcall(poll)
+task.wait(0.3)
+end
+end)
 end
 
--- ===== menu (no new ability buttons: just a switch + a moveset picker) =====
-local keysList = { "Gojo", "Sukuna", "Saiyan" }
+-- ===== menu (no new ability buttons: a switch, a picker, an auto switch and a volume) =====
+local keysList = { "Gojo", "Sukuna", "Saiyan", "Breath", "Esper", "Shadow" }
 local idx = 1
 local infoL, pickBtn, reg
-local function refresh()
+refresh = function()
 local set = SETS[keysList[idx]]
 TS.set = keysList[idx]
-if pickBtn then pickBtn.Text = "Moveset: " .. set.label .. "   (tap to change)" end
+if pickBtn then pickBtn.Text = "Moveset: " .. set.label .. "  (use " .. set.char .. ")   (tap to change)" end
 if infoL then infoL.Text = set.list end
+if TS.ult then setAura(true, set.aura) end
 end
 addToggle(gamesP, "Custom Movesets", startHooks, function()
 TS.on = false
@@ -24297,6 +25484,11 @@ refresh()
 if reg then GS.put(reg, keysList[idx]) end
 end)
 infoL = addLabel(gamesP, "")
+statusL = addLabel(gamesP, "Custom Movesets is off.")
+addToggle(gamesP, "Auto Moveset By Character", function() TS.auto = true end, function() TS.auto = false end)
+if IS_TOUCH then
+addToggle(gamesP, "Hide HH M1 Button (phones)", function() TS.pad = false if TS.on then startHooks() end end, function() TS.pad = true if TS.on then startHooks() end end)
+end
 refresh()
 reg = GS.custom("moveset", function(v)
 idx = table.find(keysList, v) or 1
@@ -25602,7 +26794,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.28")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.29")
+addLabel(page, "V40.29: The Strongest Battlegrounds Custom Movesets upgraded. M1 now works on phones (hooks the game's own M1 button and adds an HH M1 button), M1 is a 4-hit combo with a finisher, and Hero Hunter, Wild Psychic and Deadly Ninja get their own movesets with all different base and ult moves 1-4.")
 addLabel(page, "V40.28: FULL MOBILE + PC. Phones and tablets are detected automatically: the window fills the screen with bigger tap targets, the HH button opens and closes the menu, the fly pad works with the thumbstick, and the Performance HUD can be dragged with a finger. Faster everywhere: fixed-colour themes no longer wake up every frame, animated themes slow down while the menu is hidden, and on phones UI Effects start OFF and FPS Boost starts ON (both can be changed in Settings / Performance).")
 addLabel(page, "V40.10 FIX: the orbit mode no longer jumps by itself. Loading a profile (on join or when you tap one) used to press the Mode button only 40 times, but there are 118 modes, so it landed on a wrong, random-looking mode. It now presses until the saved mode is reached, and Auto Cycle Modes / Auto Barrage are never switched back on by a saved profile.")
 addLabel(page, "V40.10: SMOOTHER + 20 OP orbit modes (99-118): Big Bang, Black Hole Jets, Dyson Sphere, Stargate, Titan Wings, Cosmic Web, Warp Core, Solar Prominence, Hydra, Tesla Coil, Space Station, Kaleidoscope, World Tree, Tidal Wave, Blade Tower, All-Seeing Eye, 4D Tesseract, Sunflower, Stonehenge, Supercell. Smoothness: orbit time is now filtered so frame-time spikes cannot jerk the ring, your body jitter is filtered out of the orbit centre, and the look-ahead uses smoothed speed. Bug fixes: new parts used to fill the shape in a pattern that put the first parts of arm/ring based modes (Hurricane, Kraken, Comets, Tentacles...) all in ONE arm, now they spread over every arm; Hurricane no longer produces NaN positions.")
