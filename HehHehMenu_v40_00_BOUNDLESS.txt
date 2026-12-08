@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.23", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.20", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -21926,7 +21926,7 @@ catchGoal = 5, trainGoal = 60, hatchWait = 4, placeAfter = true,
 hidden = true, gun = "Auto", fire = "Both", move = "Walk only",
 shots = 0, trained = 0, bought = 0, equipped = 0, note = "off",
 phase = "snipe", phaseN = 0, idleSince = nil, at = nil,
-lane = nil, dummy = nil, circle = nil, skip = setmetatable({}, { __mode = "k" }),
+lane = nil, dummy = nil, circle = nil, gunShop = nil, gunShopAuto = nil, gunShopT = -100, gunT = 0, gunEvery = 45, gunFloor = 0, lastGun = nil, plot = nil, plotT = -100, home = nil, buyTry = setmetatable({}, { __mode = "k" }), lastPos = setmetatable({}, { __mode = "k" }), skip = setmetatable({}, { __mode = "k" }),
 }
 local sStatus
 local function setS(t)
@@ -22153,6 +22153,7 @@ local h = hum()
 if not ch or not h or h.Health <= 0 then return nil end
 local function pick(parent)
 if not parent then return nil end
+if S.gun == "Auto" and S.lastGun and S.lastGun.Parent == parent then return S.lastGun end -- v40.24: the gun Auto Buy just bought
 for _, t in ipairs(parent:GetChildren()) do
 if t:IsA("Tool") then
 if S.gun ~= "Auto" then
@@ -22323,40 +22324,85 @@ local flat = Vector3.new(target.X, root.Position.Y, target.Z)
 if (flat - root.Position).Magnitude > 0.5 then root.CFrame = CFrame.lookAt(root.Position, flat) end
 end
 end
+-- v40.25: aim at the middle of the animal (not its feet), lead it if it moves, glide the camera onto it and hold it there while firing
+local function aimPointOf(model)
+local pos
+if model:IsA("Model") then
+local ok, cf, size = pcall(function() return model:GetBoundingBox() end)
+if ok and cf and size and size.Magnitude < 40 then pos = cf.Position end
+end
+if not pos then
+local part = model:FindFirstChild("HumanoidRootPart") or anyPart(model)
+pos = part and part.Position or posOf(model)
+end
+if not pos then return nil end
+local now = os.clock()
+local vel = Vector3.zero
+local rec = S.lastPos[model]
+if rec then
+local dt = now - rec.t
+if dt > 0.05 and dt < 1.5 then vel = (pos - rec.p) / dt end
+end
+S.lastPos[model] = { p = pos, t = now }
+local part = anyPart(model)
+if part then
+local av = part.AssemblyLinearVelocity
+if av.Magnitude > vel.Magnitude then vel = av end
+end
+if vel.Magnitude > 60 then vel = Vector3.zero end
+return pos + vel * 0.15
+end
 local function aimAt(model)
 local cam = workspace.CurrentCamera
-local target = posOf(model)
-if not cam or not target then return false end
+local target = aimPointOf(model)
+if not cam or not target then return nil end
 faceFlat(target)
-local pos = cam.CFrame.Position
-local base = CFrame.lookAt(pos, target)
+if mousemoveabs and UIS.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+local vs = cam.ViewportSize
+pcall(mousemoveabs, vs.X / 2, vs.Y / 2) -- keep the cursor off the menus
+task.wait(0.03)
+end
+local start = cam.CFrame
+local base = CFrame.lookAt(start.Position, target)
 cam.CFrame = base
 local m = UIS:GetMouseLocation()
 local ray = cam:ViewportPointToRay(m.X, m.Y)
 local d = base:VectorToObjectSpace(ray.Direction.Unit)
 local f = Vector3.new(0, 0, -1)
 local axis = d:Cross(f)
+local goal = base
 if axis.Magnitude > 1e-4 then
-cam.CFrame = base * CFrame.fromAxisAngle(axis.Unit, math.acos(math.clamp(d:Dot(f), -1, 1)))
+goal = base * CFrame.fromAxisAngle(axis.Unit, math.acos(math.clamp(d:Dot(f), -1, 1)))
 end
-return true
+for i = 1, 5 do
+cam.CFrame = start:Lerp(goal, i / 5)
+task.wait(0.025)
+end
+cam.CFrame = goal
+return goal
 end
 local function shootAt(model)
 local cam = workspace.CurrentCamera
 if not cam then return false end
 local tool = gunTool()
-local old = cam.CameraType
+local oldType, oldCF = cam.CameraType, cam.CFrame
 local fired = false
+local RS = game:GetService("RunService")
 withLock(function()
 cam.CameraType = Enum.CameraType.Scriptable
-local okA, aimed = pcall(aimAt, model) -- v40.20: an aiming error no longer leaves the camera stuck on Scriptable
-if okA and aimed then
-task.wait(0.05)
+local okA, goal = pcall(aimAt, model) -- an aiming error no longer leaves the camera stuck on Scriptable
+if okA and goal then
+-- hold the aim every frame so the game's own camera script cannot pull it away before the shot
+pcall(function() RS:BindToRenderStep("HHAimHold", Enum.RenderPriority.Camera.Value + 1, function() cam.CFrame = goal end) end)
+task.wait(0.12)
+pcall(function()
 if tool and S.fire ~= "Mouse click only" then pcall(function() tool:Activate() end) fired = true end
 if mouse1click and S.fire ~= "Tool only" then pcall(mouse1click) fired = true end
-task.wait(0.05)
+end)
+task.wait(0.08)
+pcall(function() RS:UnbindFromRenderStep("HHAimHold") end)
 end
-cam.CameraType = old == Enum.CameraType.Scriptable and Enum.CameraType.Custom or old
+if oldType == Enum.CameraType.Scriptable then cam.CFrame = oldCF else cam.CameraType = oldType end
 end)
 return fired
 end
@@ -22439,6 +22485,232 @@ local function placeCatch()
 dismissHatch()
 return equipBest()
 end
+-- ===== v40.24: plot detection, prices, plot signs, gun shop =====
+local B = {}
+local SUF = { k = 1e3, m = 1e6, b = 1e9, t = 1e12, qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33 }
+function B.amount(txt, needDollar)
+local num, suf
+if needDollar then num, suf = string.match(txt, "%$%s*([%d%.,]+)(%a*)")
+else num, suf = string.match(txt, "^%s*%$?%s*([%d%.,]+)(%a*)%s*$") end
+if not num then return nil end
+local v = tonumber((string.gsub(num, ",", "")))
+if not v then return nil end
+local mult = SUF[string.lower(suf or "")]
+if suf and suf ~= "" and not mult then return nil end
+return v * (mult or 1)
+end
+function B.cash()
+local ls = player:FindFirstChild("leaderstats")
+if ls then
+for _, v in ipairs(ls:GetChildren()) do
+if v:IsA("ValueBase") and type(v.Value) == "number" and has(v.Name, { "cash", "money", "coin" }) then return v.Value end
+end
+end
+for _, nme in ipairs({ "Cash", "Money", "Coins" }) do
+local a = player:GetAttribute(nme)
+if type(a) == "number" then return a end
+end
+local pg = player:FindFirstChild("PlayerGui")
+if pg then
+for _, l in ipairs(pg:GetDescendants()) do
+if l:IsA("TextLabel") and l.Text ~= "" and #l.Text < 14 then
+local c = l.TextColor3
+if c.G > 0.55 and c.R < 0.65 and c.B < 0.65 and visibleChain(l) then
+local v = B.amount(l.Text, false)
+if v then return v end
+end
+end
+end
+end
+return nil
+end
+-- your plot: owner tag / name first, spawn point as the fallback
+function B.plot()
+if S.plot and S.plot.Parent and os.clock() - S.plotT < 60 then return S.plot end
+S.plotT = os.clock()
+local function check(m)
+if m == player.Character or not (m:IsA("Model") or m:IsA("Folder")) then return false end
+if ownerOf(m) == "me" then return true end
+local nm = lname(m.Name)
+return string.find(nm, lname(player.Name), 1, true) ~= nil or string.find(nm, lname(player.DisplayName), 1, true) ~= nil
+end
+local found
+for _, c in ipairs(workspace:GetChildren()) do
+if check(c) then found = c break end
+if (c:IsA("Folder") or c:IsA("Model")) and has(c.Name, { "plot", "tycoon", "base", "island" }) then
+for _, c2 in ipairs(c:GetChildren()) do
+if check(c2) then found = c2 break end
+end
+end
+if found then break end
+end
+S.plot = found
+return found
+end
+function B.home()
+local pl = B.plot()
+if pl then
+local ok, pos = pcall(function()
+if pl:IsA("Model") then return pl:GetBoundingBox().Position end
+return nil
+end)
+if ok and pos then return pos end
+local p2 = posOf(pl)
+if p2 then return p2 end
+end
+if not S.home then local r = hrp() S.home = r and r.Position end
+return S.home
+end
+-- everything with a price on it near a point: UI buttons (also sign buttons that are cloned into PlayerGui) and SurfaceGui / BillboardGui signs in the world
+function B.collect(center, radius, screenToo)
+local out, seen = {}, {}
+local pg = player:FindFirstChild("PlayerGui")
+local n = 0
+if pg then
+for _, b in ipairs(pg:GetDescendants()) do
+n += 1
+if n % 3000 == 0 then task.wait() end
+if b:IsA("GuiButton") and b.Interactable ~= false then
+local txt = buttonText(b)
+if not string.find(txt, "%$") and b.Parent and #b.Parent:GetChildren() <= 4 and not b.Parent:IsA("ScrollingFrame") then txt = txt .. " " .. buttonText(b.Parent) end
+if string.find(txt, "%$") and not has(txt, BAD_BUY) and not string.find(txt, "/s", 1, true) then
+local price = B.amount(txt, true)
+if price and price > 0 then
+local sg = b:FindFirstAncestorWhichIsA("SurfaceGui") or b:FindFirstAncestorWhichIsA("BillboardGui")
+local ad = sg and sg.Adornee
+if ad then
+local pos = posOf(ad)
+if pos and center and (pos - center).Magnitude <= radius and ownerOf(ad) ~= "other" then
+local part = ad:IsA("BasePart") and ad or anyPart(ad)
+if part then seen[part] = true table.insert(out, { price = price, btn = b, part = part, label = txt }) end
+end
+elseif screenToo and visibleChain(b) then
+table.insert(out, { price = price, btn = b, label = txt })
+end
+end
+end
+end
+end
+end
+if center then
+local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(center, radius) end)
+for _, p in ipairs(ok and parts or {}) do
+if not seen[p] and ownerOf(p) ~= "other" then
+for _, g in ipairs(p:GetChildren()) do
+if g:IsA("SurfaceGui") or g:IsA("BillboardGui") then
+local txt, firstBtn = "", nil
+for _, d in ipairs(g:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then txt = txt .. " " .. d.Text end
+if not firstBtn and d:IsA("GuiButton") then firstBtn = d end
+end
+if string.find(txt, "%$") and not has(txt, BAD_BUY) and not string.find(txt, "/s", 1, true) and not has(txt, { "updates every" }) and (firstBtn or has(txt, { ">", "buy", "upgrade" })) then
+local price = B.amount(txt, true)
+if price and price > 0 then seen[p] = true table.insert(out, { price = price, btn = firstBtn, part = p, label = txt }) break end
+end
+end
+end
+end
+end
+end
+return out
+end
+-- buy one entry: press its button, fire its touch pad, and physically walk onto it (signs are walk-on pads)
+function B.step(e)
+if e.btn and e.btn.Parent then press(e.btn) end
+local r = hrp()
+if e.part and e.part.Parent and r then
+if firetouchinterest then
+local scope = e.part.Parent
+if scope == workspace or scope == nil then scope = e.part end
+local k = 0
+for _, d in ipairs(scope:GetDescendants()) do
+if k >= 8 then break end
+if d:IsA("BasePart") and d:FindFirstChildOfClass("TouchTransmitter") then
+k += 1
+pcall(firetouchinterest, r, d, 0)
+task.wait()
+pcall(firetouchinterest, r, d, 1)
+end
+end
+end
+local p = e.part.Position
+walkTo(Vector3.new(p.X, r.Position.Y, p.Z), 2.5)
+local h = hum()
+if h then
+for _, off in ipairs({ Vector3.new(0, 0, 0), Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(0, 0, 3), Vector3.new(0, 0, -3) }) do
+h:MoveTo(p + off)
+task.wait(0.45)
+end
+end
+end
+end
+function B.findGunShop()
+if S.gunShopAuto and os.clock() - S.gunShopT < 60 then return S.gunShopAuto end
+S.gunShopT = os.clock()
+local best, bd
+local home = B.home()
+local n = 0
+for _, d in ipairs(workspace:GetDescendants()) do
+n += 1
+if n % 4000 == 0 then task.wait() end
+local pos
+if d:IsA("ProximityPrompt") then
+if has(d.ActionText .. " " .. d.ObjectText, { "gun" }) then local par = d.Parent pos = par and posOf(par) end
+elseif d:IsA("BasePart") or d:IsA("Model") then
+local nm = lname(d.Name)
+if string.find(nm, "gunshop", 1, true) or string.find(nm, "gun shop", 1, true) or string.find(nm, "gun_shop", 1, true) or (string.find(nm, "gun", 1, true) and string.find(nm, "shop", 1, true)) then pos = posOf(d) end
+elseif d:IsA("TextLabel") and string.find(lname(d.Text), "gun shop", 1, true) then
+local g = d:FindFirstAncestorWhichIsA("SurfaceGui") or d:FindFirstAncestorWhichIsA("BillboardGui")
+local ad = g and (g.Adornee or g.Parent)
+pos = ad and posOf(ad)
+end
+if pos then
+local dist = home and (pos - home).Magnitude or 0
+if not bd or dist < bd then best, bd = pos, dist end
+end
+end
+S.gunShopAuto = best
+return best
+end
+-- walk to the gun shop, buy the most expensive gun you can afford (up to 3 in a row), remember it as the gun to use
+function B.gunTrip()
+S.gunT = os.clock()
+local spos = S.gunShop or B.findGunShop()
+if not spos then setS("Auto Buy: gun shop not found (stand in front of it and tap Record Gun Shop Spot)") return end
+withLock(function()
+local r = hrp()
+if not r then return end
+setS("walking to the gun shop")
+walkTo(Vector3.new(spos.X, r.Position.Y, spos.Z), 8)
+task.wait(0.8)
+for _ = 1, 3 do
+if not S.buy or unloaded then break end
+local cash = B.cash()
+local best, floor
+for _, e in ipairs(B.collect(spos, 70, true)) do
+if not string.find(e.label, ">", 1, true) then -- ">" = a dummy / capacity sign, not a gun
+if not floor or e.price < floor then floor = e.price end
+if (cash == nil or e.price <= cash) and (not best or e.price > best.price) then best = e end
+end
+end
+if floor then S.gunFloor = floor end
+if not best then setS("gun shop: nothing affordable right now") break end
+setS("buying a gun for $" .. string.format("%g", best.price))
+local before = {}
+for _, par in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
+if par then for _, t in ipairs(par:GetChildren()) do before[t] = true end end
+end
+B.step(best)
+task.wait(1)
+for _, par in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
+if par then for _, t in ipairs(par:GetChildren()) do if t:IsA("Tool") and not before[t] then S.lastGun = t end end end
+end
+S.bought += 1
+task.wait(0.5)
+end
+end)
+S.at = nil
+end
 -- ===== the jobs =====
 local function snipeStep()
 refreshTargets()
@@ -22467,11 +22739,14 @@ a = pickAnimal()
 end
 end
 if not a then setS("sniping: no animal in Range (found " .. #cache.animals .. ", usable " .. (S.seen or 0) .. ", on screen " .. (S.seenOn or 0) .. ", MAX RANGE " .. (S.seenBlocked or 0) .. ")") return "idle" end
+local shotRoot = hrp()
+local shotFrom = shotRoot and shotRoot.Position
 if shootAt(a) then
 S.shots += 1
 setS("sniped " .. a.Name .. ", waiting for the egg")
 task.wait(S.hatchWait)
-if a.Parent then S.skip[a] = os.clock() + 10 end -- still standing: probably out of Range, skip it for a bit
+if a.Parent then S.skip[a] = os.clock() + 10 -- still standing: probably out of Range, skip it for a bit
+elseif shotFrom and not S.lane then S.lane = shotFrom end -- v40.25: the animal is gone, so this spot works: remember it as the firing spot
 if S.placeAfter then
 local n = placeCatch()
 setS(n > 0 and "placed catch in the pen (Equip Best)" or "caught, but Equip Best button not found")
@@ -22485,7 +22760,21 @@ return "fail"
 end
 local function trainStep()
 refreshTargets()
-local d = sortedByDist(cache.dummies)[1]
+local d
+do
+local hm = B.home()
+local bd
+for _, m in ipairs(cache.dummies) do
+if m.Parent then
+local p = posOf(m)
+if p then
+local dd = hm and (p - hm).Magnitude or 0
+if ownerOf(m) == "me" then dd = dd * 0.3 end
+if not bd or dd < bd then d, bd = { m = m }, dd end
+end
+end
+end
+end
 if not d then
 setS("training: no dummy found (Scan Game, or stand at it and tap Record Dummy Spot)")
 return "fail"
@@ -22553,10 +22842,28 @@ return out
 end
 local function buyCycle()
 local n = 0
-for _, b in ipairs(findButtons({ "buy", "purchase" }, { "equip" })) do
+local cash = B.cash()
+local home = B.home()
+if home then
+local list = B.collect(home, 150, false)
+table.sort(list, function(a, b) return a.price < b.price end)
+local now = os.clock()
+for _, e in ipairs(list) do
 if not S.buy or unloaded or n >= S.buyMax then break end
-if b.Parent and press(b) then S.bought += 1 n += 1 end
-task.wait(0.08)
+local key = e.part or e.btn
+local last = S.buyTry[key]
+if (cash == nil or e.price <= cash) and (not last or now - last > 20) then
+S.buyTry[key] = now
+setS("buying plot upgrade for $" .. string.format("%g", e.price))
+withLock(function() B.step(e) end)
+S.at = nil
+S.bought += 1
+n += 1
+task.wait(0.6)
+local c2 = B.cash()
+if c2 then cash = c2 end
+end
+end
 end
 if fireproximityprompt and n < S.buyMax then
 for _, p in ipairs(dummyPromptsAndSigns()) do
@@ -22565,7 +22872,8 @@ if p.Parent and pressPrompt(p) then S.bought += 1 n += 1 end
 task.wait(0.1)
 end
 end
-setS(n > 0 and ("buying (" .. n .. " presses)") or "buying: nothing to press yet")
+if S.buy and os.clock() - S.gunT > S.gunEvery and (cash == nil or cash >= S.gunFloor) then B.gunTrip() end
+if n > 0 then setS("bought " .. n .. " plot upgrade(s)") elseif os.clock() - S.gunT > 2 then setS("buying: nothing affordable yet" .. (cash and (" (cash " .. string.format("%g", cash) .. ")") or " (cash not detected)")) end
 end
 local function loop(flag, wait_, fn)
 S.t[flag] += 1
@@ -22599,7 +22907,7 @@ S.at = nil
 setS("training")
 ensureHunt()
 end, function() S.train = false end)
-tBu = addToggle(gamesP, "Auto Buy (shop buttons + E-prompts for guns, dummies, upgrades; never Robux)", function()
+tBu = addToggle(gamesP, "Auto Buy (walks to the Gun Shop for the best gun you can afford, buys the dummy / capacity signs on your plot; never Robux)", function()
 S.buy = true
 setS("buying")
 loop("buy", function() return S.buyEvery end, buyCycle)
@@ -22615,6 +22923,7 @@ addStepper(gamesP, "Time between shots (ms)", 100, 2000, 50, 350, function(v) S.
 addStepper(gamesP, "Time between training shots (ms)", 100, 2000, 50, 300, function(v) S.trainDelay = v / 1000 end)
 addStepper(gamesP, "Shop check every (seconds)", 1, 60, 1, 3, function(v) S.buyEvery = v end)
 addStepper(gamesP, "Max Buy presses per check", 1, 40, 1, 12, function(v) S.buyMax = v end)
+addStepper(gamesP, "Gun shop trip every (seconds)", 15, 300, 15, 45, function(v) S.gunEvery = v end)
 addStepper(gamesP, "Equip Best every (seconds)", 5, 120, 5, 15, function(v) S.equipEvery = v end)
 addToggle(gamesP, "Place the catch in the pen right after every shot", function() S.placeAfter = true end, function() S.placeAfter = false end)
 addToggle(gamesP, "Auto Buy also presses Buy buttons in closed menus", function() S.hidden = true end, function() S.hidden = false end)
@@ -22657,12 +22966,16 @@ addAction(gamesP, "Record Dummy Spot (stand next to your training dummy first)",
 local r = hrp()
 if r then S.dummy = r.Position setS("dummy spot saved for this server") end
 end)
+addAction(gamesP, "Record Gun Shop Spot (stand in front of the gun shop first)", function()
+local r = hrp()
+if r then S.gunShop = r.Position setS("gun shop spot saved for this server") end
+end)
 addAction(gamesP, "Record Circle Spot (stand in the middle of the glowing training circle first)", function()
 local r = hrp()
 if r then S.circle = r.Position setS("training circle spot saved for this server") end
 end)
 addAction(gamesP, "Forget recorded spots (use automatic search again)", function()
-S.lane, S.dummy, S.circle = nil, nil, nil
+S.lane, S.dummy, S.circle, S.gunShop, S.gunShopAuto, S.plot = nil, nil, nil, nil, nil, nil
 cache.circ = {}
 cache.ts = -100
 setS("recorded spots cleared")
@@ -22676,7 +22989,7 @@ local tool = gunTool()
 local lane = S.lane or cache.lanePos
 local inRange = 0
 for _, m in ipairs(cache.animals) do if not outOfRange(m) then inRange += 1 end end
-setS("found " .. #cache.animals .. " animals (" .. inRange .. " in Range), " .. #cache.dummies .. " dummies, firing spot " .. (lane and (S.lane and "recorded" or "auto") or "NOT found") .. (cache.lanePrompt and " + prompt" or "") .. ", " .. #findButtons({ "buy", "purchase" }, { "equip" }) .. " buy buttons, equip best " .. (#findButtons({ "equip best" }, nil) > 0 and "found" or "NOT found") .. ", gun: " .. (tool and tool.Name or "none"))
+setS("found " .. #cache.animals .. " animals (" .. inRange .. " in Range), " .. #cache.dummies .. " dummies, firing spot " .. (lane and (S.lane and "recorded" or "auto") or "NOT found") .. (cache.lanePrompt and " + prompt" or "") .. ", " .. #findButtons({ "buy", "purchase" }, { "equip" }) .. " buy buttons, equip best " .. (#findButtons({ "equip best" }, nil) > 0 and "found" or "NOT found") .. ", gun: " .. (tool and tool.Name or "none") .. ", plot " .. (B.plot() and B.plot().Name or "not found (using spawn point)") .. ", cash " .. (B.cash() and string.format("%g", B.cash()) or "not detected") .. ", gun shop " .. ((S.gunShop or B.findGunShop()) and "found" or "NOT found"))
 end)
 if not ok then setS("error: " .. tostring(e)) end
 end)
