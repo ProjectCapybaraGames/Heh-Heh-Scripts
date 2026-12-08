@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.20", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.26", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -22112,30 +22112,41 @@ end
 return false
 end
 local function pickAnimal()
+-- v40.26: choose by where the CAMERA looks (smallest angle from the view direction), not by distance to the character
 local now = os.clock()
 local cam = workspace.CurrentCamera
+if not cam then return nil end
 local set = blockedSet()
-local checked = 0
-local best, bestScore
+local look, cpos = cam.CFrame.LookVector, cam.CFrame.Position
+local maxAng = (S.noFront and now - S.noFront > 10) and 180 or 60
+local cands = {}
 S.seen, S.seenOn, S.seenBlocked = 0, 0, 0
-for _, e in ipairs(sortedByDist(cache.animals)) do
-local until_ = S.skip[e.m]
+for _, m in ipairs(cache.animals) do
+if m.Parent then
+local until_ = S.skip[m]
 if not until_ or until_ < now then
-checked += 1
+local p = posOf(m)
+if p then
+local dir = p - cpos
+if dir.Magnitude > 0.01 then
+local ang = math.deg(math.acos(math.clamp(look:Dot(dir.Unit), -1, 1)))
 S.seen += 1
-local p = posOf(e.m)
-local on = false
-if cam and p then local _, o = cam:WorldToViewportPoint(p) on = o end
-if on then S.seenOn += 1 end
-if outOfRange(e.m, set) then
-S.seenBlocked += 1
-else
-local score = e.d + (on and 0 or 1000)
-if not bestScore or score < bestScore then best, bestScore = e.m, score end
-end
-if checked >= 40 then break end
+if ang <= 60 then S.seenOn += 1 end
+if ang <= maxAng then table.insert(cands, { m = m, a = ang }) end
 end
 end
+end
+end
+end
+table.sort(cands, function(x, y) return x.a < y.a end)
+local best
+local checked = 0
+for _, c in ipairs(cands) do
+checked += 1
+if outOfRange(c.m, set) then S.seenBlocked += 1 else best = c.m break end
+if checked >= 25 then break end
+end
+if best then S.noFront = nil elseif not S.noFront then S.noFront = now end
 return best
 end
 -- ===== the gun (guns are hotbar tools; caught animals can also sit in the backpack, so match by name / scripts) =====
@@ -22573,8 +22584,17 @@ if n % 3000 == 0 then task.wait() end
 if b:IsA("GuiButton") and b.Interactable ~= false then
 local txt = buttonText(b)
 if not string.find(txt, "%$") and b.Parent and #b.Parent:GetChildren() <= 4 and not b.Parent:IsA("ScrollingFrame") then txt = txt .. " " .. buttonText(b.Parent) end
-if string.find(txt, "%$") and not has(txt, BAD_BUY) and not string.find(txt, "/s", 1, true) then
-local price = B.amount(txt, true)
+if not has(txt, BAD_BUY) and not string.find(txt, "/s", 1, true) then
+local price
+if string.find(txt, "%$") then price = B.amount(txt, true)
+elseif screenToo and has(txt, { "buy", "purchase", "unlock" }) then
+for _, d in ipairs(b:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then
+local v = B.amount(d.Text, false)
+if v and v >= 100 then price = v break end
+end
+end
+end
 if price and price > 0 then
 local sg = b:FindFirstAncestorWhichIsA("SurfaceGui") or b:FindFirstAncestorWhichIsA("BillboardGui")
 local ad = sg and sg.Adornee
@@ -22614,10 +22634,118 @@ end
 end
 return out
 end
--- buy one entry: press its button, fire its touch pad, and physically walk onto it (signs are walk-on pads)
+-- world position (and facing) of a button that lives on a SurfaceGui sign
+function B.guiWorld(btn)
+local sg = btn:FindFirstAncestorWhichIsA("SurfaceGui")
+if not sg then return nil end
+local part = sg.Adornee or sg.Parent
+if not part or not part:IsA("BasePart") then return nil end
+local cs = sg.AbsoluteSize
+if cs.X <= 0 or cs.Y <= 0 then return nil end
+local c = btn.AbsolutePosition + btn.AbsoluteSize / 2
+local u, v = c.X / cs.X, c.Y / cs.Y
+local sz, face, cf = part.Size, sg.Face, part.CFrame
+local lp, nrm
+if face == Enum.NormalId.Front then lp, nrm = Vector3.new(sz.X * (0.5 - u), sz.Y * (0.5 - v), -sz.Z / 2), cf.LookVector
+elseif face == Enum.NormalId.Back then lp, nrm = Vector3.new(sz.X * (u - 0.5), sz.Y * (0.5 - v), sz.Z / 2), -cf.LookVector
+elseif face == Enum.NormalId.Right then lp, nrm = Vector3.new(sz.X / 2, sz.Y * (0.5 - v), sz.Z * (0.5 - u)), cf.RightVector
+elseif face == Enum.NormalId.Left then lp, nrm = Vector3.new(-sz.X / 2, sz.Y * (0.5 - v), sz.Z * (u - 0.5)), -cf.RightVector
+elseif face == Enum.NormalId.Top then lp, nrm = Vector3.new(sz.X * (u - 0.5), sz.Y / 2, sz.Z * (v - 0.5)), cf.UpVector
+else lp, nrm = Vector3.new(sz.X * (u - 0.5), -sz.Y / 2, sz.Z * (0.5 - v)), -cf.UpVector end
+return cf:PointToWorldSpace(lp), nrm, part
+end
+-- scroll every ScrollingFrame around a button so the button is in view
+function B.scrollTo(btn)
+local sf = btn:FindFirstAncestorWhichIsA("ScrollingFrame")
+local guard = 0
+while sf and guard < 4 do
+guard += 1
+local rel = btn.AbsolutePosition - sf.AbsolutePosition
+local target = Vector2.new(
+math.max(0, sf.CanvasPosition.X + rel.X - (sf.AbsoluteSize.X - btn.AbsoluteSize.X) / 2),
+math.max(0, sf.CanvasPosition.Y + rel.Y - (sf.AbsoluteSize.Y - btn.AbsoluteSize.Y) / 2))
+pcall(function() sf.CanvasPosition = target end)
+task.wait(0.15)
+sf = sf.Parent and sf.Parent:FindFirstAncestorWhichIsA("ScrollingFrame") or nil
+end
+end
+-- put the real cursor on a screen point (screen coordinates incl. the top bar) and click
+function B.click(sx, sy)
+local GS = game:GetService("GuiService")
+local ok, vim = pcall(function() return game:GetService("VirtualInputManager") end)
+if ok and vim then
+local done = pcall(function()
+vim:SendMouseMoveEvent(sx, sy, game)
+task.wait(0.06)
+vim:SendMouseButtonEvent(sx, sy, 0, true, game, 0)
+task.wait(0.06)
+vim:SendMouseButtonEvent(sx, sy, 0, false, game, 0)
+end)
+if done then return true end
+end
+if mousemoveabs and mouse1click then
+pcall(mousemoveabs, sx, sy)
+task.wait(0.05)
+local want = Vector2.new(sx, sy - GS:GetGuiInset().Y)
+for _ = 1, 3 do
+local err = want - UIS:GetMouseLocation()
+if err.Magnitude < 4 then break end
+if mousemoverel then pcall(mousemoverel, err.X, err.Y) else pcall(mousemoveabs, sx + err.X, sy + err.Y) end
+task.wait(0.05)
+end
+pcall(mouse1click)
+return true
+end
+return false
+end
+-- click a GUI button with the real cursor; for a sign in the world the camera first swings in front of it
+function B.clickButton(btn)
+local cam = workspace.CurrentCamera
+if not cam or not btn or not btn.Parent then return false end
+local GS = game:GetService("GuiService")
+local wp, nrm = B.guiWorld(btn)
+if wp then
+local RS = game:GetService("RunService")
+local oldType, oldCF = cam.CameraType, cam.CFrame
+cam.CameraType = Enum.CameraType.Scriptable
+local goal = CFrame.lookAt(wp + nrm * 6, wp)
+pcall(function() RS:BindToRenderStep("HHClickHold", Enum.RenderPriority.Camera.Value + 1, function() cam.CFrame = goal end) end)
+cam.CFrame = goal
+task.wait(0.2)
+local v = cam:WorldToScreenPoint(wp)
+local okc = pcall(B.click, v.X, v.Y)
+task.wait(0.1)
+pcall(function() RS:UnbindFromRenderStep("HHClickHold") end)
+if oldType == Enum.CameraType.Scriptable then cam.CFrame = oldCF else cam.CameraType = oldType end
+return okc
+end
+local c = btn.AbsolutePosition + btn.AbsoluteSize / 2
+local sgui = btn:FindFirstAncestorWhichIsA("ScreenGui")
+local ins = (sgui and sgui.IgnoreGuiInset) and Vector2.zero or GS:GetGuiInset()
+return pcall(B.click, c.X + ins.X, c.Y + ins.Y)
+end
+-- buy one entry: walk to it, click its button with the real cursor, fall back to the button's own signals, then to touch pads
 function B.step(e)
-if e.btn and e.btn.Parent then press(e.btn) end
+local cash0 = B.cash()
+local function paid()
+local c = B.cash()
+return cash0 ~= nil and c ~= nil and c < cash0
+end
 local r = hrp()
+if e.part and e.part.Parent and r then
+local p = e.part.Position
+walkTo(Vector3.new(p.X, r.Position.Y, p.Z), 4)
+end
+if e.btn and e.btn.Parent then
+B.scrollTo(e.btn)
+pcall(B.clickButton, e.btn)
+task.wait(0.5)
+if paid() then return true end
+press(e.btn)
+task.wait(0.4)
+if paid() then return true end
+end
+r = hrp()
 if e.part and e.part.Parent and r then
 if firetouchinterest then
 local scope = e.part.Parent
@@ -22634,7 +22762,6 @@ end
 end
 end
 local p = e.part.Position
-walkTo(Vector3.new(p.X, r.Position.Y, p.Z), 2.5)
 local h = hum()
 if h then
 for _, off in ipairs({ Vector3.new(0, 0, 0), Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(0, 0, 3), Vector3.new(0, 0, -3) }) do
@@ -22642,6 +22769,31 @@ h:MoveTo(p + off)
 task.wait(0.45)
 end
 end
+end
+task.wait(0.3)
+return paid()
+end
+-- after buying a gun in the catalog, click its Equip button (the card's own button only, never Equip Best)
+function B.equipAfter(e)
+task.wait(0.4)
+if not e.btn or not e.btn.Parent then return end
+local function isEquip(b)
+local t = lname(buttonText(b))
+return string.find(t, "equip", 1, true) and not string.find(t, "equipped", 1, true) and not string.find(t, "equip best", 1, true)
+end
+local pick
+if isEquip(e.btn) then pick = e.btn end
+local anc = e.btn.Parent
+for _ = 1, 3 do
+if pick or not anc or #anc:GetDescendants() > 25 then break end
+for _, d in ipairs(anc:GetDescendants()) do
+if d:IsA("GuiButton") and isEquip(d) then pick = d break end
+end
+anc = anc.Parent
+end
+if pick then
+B.scrollTo(pick)
+pcall(B.clickButton, pick)
 end
 end
 function B.findGunShop()
@@ -22681,31 +22833,68 @@ withLock(function()
 local r = hrp()
 if not r then return end
 setS("walking to the gun shop")
-walkTo(Vector3.new(spos.X, r.Position.Y, spos.Z), 8)
+walkTo(Vector3.new(spos.X, r.Position.Y, spos.Z), 6)
 task.wait(0.8)
+local function list()
+local out = {}
+for _, e in ipairs(B.collect(spos, 70, true)) do
+if not string.find(e.label, ">", 1, true) then table.insert(out, e) end -- ">" = a dummy / capacity sign, not a gun
+end
+return out
+end
+local items = list()
+local tries = 0
+while #items == 0 and tries < 4 and S.buy and not unloaded do
+tries += 1
+setS("gun shop: opening the catalog")
+if tries == 1 then
+if fireproximityprompt then
+local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(spos, 30) end)
+for _, p in ipairs(ok and parts or {}) do
+for _, ch in ipairs(p:GetChildren()) do
+if ch:IsA("ProximityPrompt") and ch.Enabled then pcall(fireproximityprompt, ch) end
+end
+end
+end
+else
+local h = hum()
+if h then
+for _, off in ipairs({ Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(0, 0, 3), Vector3.new(0, 0, -3) }) do
+h:MoveTo(spos + off)
+task.wait(0.4)
+end
+end
+end
+task.wait(0.8)
+items = list()
+end
+if #items == 0 then setS("gun shop: no gun prices found (open the shop once yourself, or Record Gun Shop Spot at the counter)") return end
 for _ = 1, 3 do
 if not S.buy or unloaded then break end
 local cash = B.cash()
 local best, floor
-for _, e in ipairs(B.collect(spos, 70, true)) do
-if not string.find(e.label, ">", 1, true) then -- ">" = a dummy / capacity sign, not a gun
+for _, e in ipairs(list()) do
 if not floor or e.price < floor then floor = e.price end
 if (cash == nil or e.price <= cash) and (not best or e.price > best.price) then best = e end
 end
-end
 if floor then S.gunFloor = floor end
-if not best then setS("gun shop: nothing affordable right now") break end
+if not best then setS("gun shop: nothing affordable right now" .. (floor and (" (cheapest $" .. string.format("%g", floor) .. ")") or "")) break end
 setS("buying a gun for $" .. string.format("%g", best.price))
 local before = {}
 for _, par in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
 if par then for _, t in ipairs(par:GetChildren()) do before[t] = true end end
 end
-B.step(best)
-task.wait(1)
+local bought = B.step(best)
+task.wait(0.8)
 for _, par in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
-if par then for _, t in ipairs(par:GetChildren()) do if t:IsA("Tool") and not before[t] then S.lastGun = t end end end
+if par then for _, t in ipairs(par:GetChildren()) do if t:IsA("Tool") and not before[t] then S.lastGun = t bought = true end end end
 end
+if bought then
 S.bought += 1
+pcall(B.equipAfter, best)
+else
+break
+end
 task.wait(0.5)
 end
 end)
@@ -22855,10 +23044,10 @@ local last = S.buyTry[key]
 if (cash == nil or e.price <= cash) and (not last or now - last > 20) then
 S.buyTry[key] = now
 setS("buying plot upgrade for $" .. string.format("%g", e.price))
-withLock(function() B.step(e) end)
+local okb = false
+withLock(function() okb = B.step(e) end)
 S.at = nil
-S.bought += 1
-n += 1
+if okb then S.bought += 1 n += 1 end
 task.wait(0.6)
 local c2 = B.cash()
 if c2 then cash = c2 end
