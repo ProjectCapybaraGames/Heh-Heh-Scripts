@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.29", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.30", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -24269,6 +24269,12 @@ end,
 }
 POSE.spin = function(t, d) local e = env(t, 0.1, d, 0.3) return { R = { 1.5 * e, 0.4 * e }, L = { 1.5 * e, -0.4 * e }, W = math.sin(t * 14) * 0.5 * e } end
 POSE.guard = function(t, d) local e = env(t, 0.1, d, 0.3) return { R = { 1.9 * e, -0.7 * e }, L = { 1.9 * e, 0.7 * e }, W = 0.15 * e } end
+POSE.jab = function(t, d) local e = env(t, 0.04, d, 0.15) return { R = { 1.55 * e, 0.05 }, L = { -0.5 * e, -0.3 * e }, W = -0.3 * e } end
+POSE.hook = function(t, d) local e = env(t, 0.05, d, 0.15) local p = math.clamp(t / 0.18, 0, 1) return { R = { 1.3 * e, (-1.2 + 1.6 * p) * e }, L = { -0.4 * e, 0 }, W = (0.5 - 0.9 * p) * e } end
+POSE.lunge = function(t, d) local e = env(t, 0.08, d, 0.25) return { R = { 1.6 * e, 0.1 }, L = { -0.6 * e, -0.2 }, HR = { -0.7 * e }, HL = { 0.9 * e }, W = -0.4 * e } end
+POSE.charge = function(t, d) local e = env(t, 0.35, d, 0.2) return { R = { 0.6 * e, 0.9 * e }, L = { 0.6 * e, -0.9 * e }, HR = { 0.3 * e }, HL = { -0.3 * e }, W = 0.1 * e } end
+POSE.slam = function(t, d) local e = env(t, 0.25, d, 0.3) local p = math.clamp((t - 0.35) / 0.15, 0, 1) return { R = { (3.0 - 3.2 * p) * e, 0.15 }, L = { (3.0 - 3.2 * p) * e, -0.15 }, W = (-0.3 + 0.9 * p) * e } end
+POSE.dualcast = function(t, d) local e = env(t, 0.15, d, 0.3) return { R = { 1.5 * e, 0.9 * e }, L = { 1.5 * e, -0.9 * e }, W = math.sin(t * 6) * 0.12 * e } end
 local poseTok = 0
 local function pose(name, dur)
 local _, _, ch = rootp()
@@ -24287,6 +24293,7 @@ local v = fn(t, dur)
 if v.R then applyJ(j, "R", v.R[1], v.R[2]) end
 if v.L then applyJ(j, "L", v.L[1], v.L[2]) end
 if v.HR then applyJ(j, "HR", v.HR[1], 0) end
+if v.HL then applyJ(j, "HL", v.HL[1], 0) end
 if v.W then applyJ(j, "W", 0, 0, v.W) end
 RunService.RenderStepped:Wait()
 end
@@ -24335,6 +24342,223 @@ return bestId, ultOn
 end
 
 -- ===== the movesets: m1(r, ult), base[1-4](r), ult[1-4](r), enter(r) = what plays when your ultimate starts =====
+-- ===== v40.30 ENGINE UPGRADE: layered sound, smooth camera shake, shards, echo rings, cinematic bars, speed lines, bloom, cast circles, orbiting orbs, body trails, ground cracks, pillars =====
+S.snap, S.bomb, S.water, S.metal, S.flash, S.thump = "rbxasset://sounds/snap.mp3", "rbxasset://sounds/bomb.wav", "rbxasset://sounds/impact_water.mp3", "rbxasset://sounds/metal.ogg", "rbxasset://sounds/flashbulb.wav", "rbxasset://sounds/Kerplunk.wav"
+sfx = function(id, v, pitch) -- big sounds get a deep sub layer, a bright top layer and reverb; pitch varies a little every time
+local r = rootp()
+if not r then return end
+pcall(function()
+v = v or 1
+pitch = (pitch or 1) * (0.94 + math.random() * 0.12)
+local vol = math.clamp(v * TS.vol, 0, 10)
+local function one(volume, spd, delay, reverb)
+task.delay(delay, function()
+if not r.Parent then return end
+local s = Instance.new("Sound")
+s.SoundId = id
+s.Volume = volume
+s.PlaybackSpeed = spd
+s.RollOffMaxDistance = 400
+if reverb then
+local rv = Instance.new("ReverbSoundEffect")
+rv.DecayTime, rv.Density, rv.Diffusion, rv.DryLevel, rv.WetLevel = 2.2, 0.8, 0.9, 0, -6
+rv.Parent = s
+end
+s.Parent = r
+s:Play()
+Debris:AddItem(s, 8)
+end)
+end
+one(vol, pitch, 0, v >= 0.9)
+if v >= 0.9 then one(vol * 0.55, pitch * 0.5, 0.025, true) end
+if v >= 1.3 then one(vol * 0.35, pitch * 1.7, 0.05, false) end
+end)
+end
+shake = function(power, t) -- smooth noise that fades out (not random jitter)
+local _, hum = rootp()
+if not hum then return end
+task.spawn(function()
+local t0, seed, T = os.clock(), math.random() * 100, t * 1.15
+while os.clock() - t0 < T and hum.Parent do
+local a = 1 - (os.clock() - t0) / T
+local k = (os.clock() - t0) * 38
+hum.CameraOffset = V3(math.noise(k, seed, 1) * power * a, math.noise(seed, k, 2) * power * a, math.noise(k, 3, seed) * power * 0.4 * a)
+RunService.RenderStepped:Wait()
+end
+hum.CameraOffset = V3(0, 0, 0)
+end)
+end
+local burst0, ring0 = burst, ring
+burst = function(pos, color, size, life) -- plus flying energy shards
+burst0(pos, color, size, life)
+for _ = 1, math.min(9, math.floor(size / 2) + 3) do
+local dir = V3(RNG:NextNumber(-1, 1), RNG:NextNumber(-0.2, 1), RNG:NextNumber(-1, 1)).Unit
+local sh = part(K, V3(0.25, 0.25, size * 0.4 + 1), color, CFrame.lookAt(pos, pos + dir), 0.1, life + 0.5)
+tween(sh, life + 0.15, { CFrame = CFrame.lookAt(pos + dir * size * 1.3, pos + dir * size * 2), Transparency = 1, Size = V3(0.05, 0.05, 0.3) })
+end
+end
+ring = function(pc, color, s, big, life, vertical) -- big rings get a white echo ring right behind them
+ring0(pc, color, s, big, life, vertical)
+if big >= 20 then task.delay(0.07, function() ring0(pc, WHT, s * 0.6, big * 0.8, life * 0.8, vertical) end) end
+end
+local banner0 = banner
+banner = function(text, color, dur) -- pops in with a stroke and a gradient, then a light line sweeps under it
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if not pg then return end
+local g = Instance.new("ScreenGui")
+g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "HH_TSB_Banner", true, false, 61
+g.Parent = pg
+local l = Instance.new("TextLabel")
+l.AnchorPoint, l.Position, l.Size = Vector2.new(0.5, 0.5), UDim2.new(0.5, 0, 0.2, 0), UDim2.new(1, 0, 0, 150)
+l.BackgroundTransparency, l.Text, l.Font, l.TextScaled = 1, text, FONT, true
+l.TextColor3, l.TextTransparency = WHT, 1
+l.Parent = g
+local st = Instance.new("UIStroke")
+st.Color, st.Thickness = color, 3
+st.Parent = l
+local gr = Instance.new("UIGradient")
+gr.Color = ColorSequence.new(WHT, color)
+gr.Rotation = 90
+gr.Parent = l
+local line = Instance.new("Frame")
+line.AnchorPoint, line.Position, line.Size = Vector2.new(0.5, 0.5), UDim2.new(0.5, 0, 0.2, 38), UDim2.new(0, 0, 0, 3)
+line.BackgroundColor3, line.BorderSizePixel = color, 0
+line.Parent = g
+TweenService:Create(l, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, 64), TextTransparency = 0 }):Play()
+TweenService:Create(line, TweenInfo.new(0.4, Enum.EasingStyle.Quad), { Size = UDim2.new(0.5, 0, 0, 3) }):Play()
+task.delay(dur, function()
+TweenService:Create(l, TweenInfo.new(0.5), { TextTransparency = 1 }):Play()
+TweenService:Create(st, TweenInfo.new(0.5), { Transparency = 1 }):Play()
+TweenService:Create(line, TweenInfo.new(0.5), { BackgroundTransparency = 1 }):Play()
+end)
+Debris:AddItem(g, dur + 0.7)
+end
+local function letterbox(dur) -- black cinematic bars slide in during ults
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if not pg then return end
+local g = Instance.new("ScreenGui")
+g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "HH_TSB_Bars", true, false, 55
+g.Parent = pg
+for _, top in ipairs({ true, false }) do
+local f = Instance.new("Frame")
+f.BackgroundColor3, f.BorderSizePixel = Color3.new(0, 0, 0), 0
+f.AnchorPoint, f.Position, f.Size = Vector2.new(0, top and 0 or 1), UDim2.new(0, 0, top and 0 or 1, 0), UDim2.new(1, 0, 0, 0)
+f.Parent = g
+TweenService:Create(f, TweenInfo.new(0.35, Enum.EasingStyle.Quad), { Size = UDim2.new(1, 0, 0.11, 0) }):Play()
+task.delay(dur, function() TweenService:Create(f, TweenInfo.new(0.4), { Size = UDim2.new(1, 0, 0, 0) }):Play() end)
+end
+Debris:AddItem(g, dur + 0.6)
+end
+local function speedLines(color, dur) -- anime speed lines racing out from the middle of the screen
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if not pg then return end
+local g = Instance.new("ScreenGui")
+g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "HH_TSB_Speed", true, false, 52
+g.Parent = pg
+for k = 1, 18 do
+local a = (k / 18) * math.pi * 2 + math.random() * 0.2
+local f = Instance.new("Frame")
+f.AnchorPoint, f.BorderSizePixel, f.BackgroundColor3, f.BackgroundTransparency = Vector2.new(0.5, 0.5), 0, color, 0.35
+f.Size, f.Rotation = UDim2.new(0, 3, 0.16, 0), math.deg(a) - 90
+f.Position = UDim2.fromScale(0.5 + math.cos(a) * 0.28, 0.5 + math.sin(a) * 0.28)
+f.Parent = g
+TweenService:Create(f, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.fromScale(0.5 + math.cos(a) * 0.62, 0.5 + math.sin(a) * 0.62), BackgroundTransparency = 1 }):Play()
+end
+Debris:AddItem(g, dur + 0.2)
+end
+local function bloomPulse(intensity, dur)
+local b = Instance.new("BloomEffect")
+b.Intensity, b.Size, b.Threshold = 0, 32, 0.8
+b.Parent = Lighting
+TweenService:Create(b, TweenInfo.new(0.25), { Intensity = intensity }):Play()
+task.delay(dur, function() TweenService:Create(b, TweenInfo.new(0.8), { Intensity = 0 }):Play() end)
+Debris:AddItem(b, dur + 1.2)
+end
+local function castCircle(r, color, size, dur) -- spinning magic circle on the ground under you
+local base = r.Position - V3(0, 2.9, 0)
+local disc = part(CY, V3(0.15, size, size), color, CF(base) * CFrame.Angles(0, 0, math.pi / 2), 0.65, dur + 0.6)
+local spokes = {}
+for k = 1, 4 do spokes[k] = part(K, V3(size, 0.12, 0.35), color, CF(base), 0.25, dur + 0.6) end
+local t0 = os.clock()
+task.spawn(function()
+while os.clock() - t0 < dur do
+local a = (os.clock() - t0) * 3
+for k, s in ipairs(spokes) do s.CFrame = CF(base) * CFrame.Angles(0, a + k * math.pi / 4, 0) end
+RunService.Heartbeat:Wait()
+end
+for _, p in ipairs(spokes) do tween(p, 0.4, { Transparency = 1 }) end
+tween(disc, 0.4, { Transparency = 1 })
+end)
+end
+local function orbiters(r, cols, dur, rad) -- glowing orbs with trails spiral around you while you cast
+local orbs = {}
+for k = 1, 3 do
+local c = cols[(k - 1) % #cols + 1]
+local o = part(B, V3(1, 1, 1) * 0.9, c, CF(r.Position), 0.1, dur + 0.6)
+glow(o, c, 9, 2)
+local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+a0.Position, a1.Position = V3(0, 0.45, 0), V3(0, -0.45, 0)
+a0.Parent, a1.Parent = o, o
+local tr = Instance.new("Trail")
+tr.Attachment0, tr.Attachment1, tr.Lifetime = a0, a1, 0.3
+tr.Color, tr.LightEmission, tr.Transparency, tr.FaceCamera = ColorSequence.new(c), 1, NumberSequence.new(0.1, 1), true
+tr.Parent = o
+orbs[k] = o
+end
+local t0 = os.clock()
+task.spawn(function()
+while os.clock() - t0 < dur and r.Parent do
+local t = os.clock() - t0
+local k = math.min(1, t / 0.25)
+for i, o in ipairs(orbs) do
+local a = t * 9 + i * 2.094
+o.CFrame = CF(r.Position + V3(math.cos(a) * rad * k, 1 + math.sin(t * 5 + i) * 1.4, math.sin(a) * rad * k))
+end
+RunService.Heartbeat:Wait()
+end
+for _, o in ipairs(orbs) do tween(o, 0.25, { Size = V3(0.1, 0.1, 0.1), Transparency = 1 }) end
+end)
+end
+local function trailBody(color, dur) -- a chain of afterimages while you move
+task.spawn(function()
+local t0 = os.clock()
+while os.clock() - t0 < dur do
+ghost(color, 0.3, 0.65)
+task.wait(0.07)
+end
+end)
+end
+local function crack(r, color, len) -- glowing cracks spread across the ground
+local base = r.Position - V3(0, 2.9, 0)
+for k = 1, 9 do
+local a = k * (math.pi * 2 / 9) + RNG:NextNumber(-0.2, 0.2)
+local L = len * RNG:NextNumber(0.6, 1)
+local p = part(K, V3(0.5, 0.2, 0.1), color, CF(base) * CFrame.Angles(0, a, 0) * CF(0, 0, -L / 2), 0.1, 2)
+tween(p, 0.15, { Size = V3(0.5, 0.2, L) })
+task.delay(0.8, function() tween(p, 0.9, { Transparency = 1 }) end)
+end
+end
+local function pillar(pos, color, h, w, life) -- column of light
+local p = part(CY, V3(h, w, w), color, CF(pos + V3(0, h / 2, 0)) * CFrame.Angles(0, 0, math.pi / 2), 0.35, life + 0.4)
+glow(p, color, 30, 3)
+tween(p, life, { Size = V3(h, 0.5, 0.5), Transparency = 1 })
+end
+local function impact(pos, color, size) -- one punchy hit: flash, shards, shock ring, white cuts, boom, shake
+burst(pos, color, size, 0.4)
+ring(pos, color, 3, size * 3.5, 0.5)
+for _ = 1, 6 do slash(pos, WHT, size * 1.4, 0.35, 0.22) end
+sfx(S.boom, 0.6 + size / 40, 1.3)
+shake(math.min(1.6, size / 14), 0.25)
+end
+local setAura0 = setAura
+setAura = function(on, color) -- ult aura also throws rising white embers
+setAura0(on, color)
+if on and TS.aura and TS.aura[1] then
+local e = sparks(TS.aura[1], WHT, 0, 6, 0.7)
+e.Rate, e.Lifetime, e.Acceleration = 35, NumberRange.new(0.8, 1.6), V3(0, 22, 0)
+end
+end
+
 local GRN, TEAL, VIOLET, STONE = Color3.fromRGB(90, 255, 150), Color3.fromRGB(60, 200, 190), Color3.fromRGB(150, 90, 255), Color3.fromRGB(70, 75, 85)
 local function streak(r, color, len, w) -- v40.29: fast line of light in front of you (dashes)
 local c = r.CFrame * CF(0, 0.6, -len / 2)
@@ -25310,6 +25534,83 @@ tween(moon, 0.6, { Transparency = 1 })
 end,
 },
 }
+
+-- ===== v40.30 every move of every moveset goes through the upgraded engine =====
+local SIGC = { Gojo = { BLUE, RED }, Sukuna = { RED, DARKRED }, Saiyan = { GOLD, CYAN }, Breath = { TEAL, ORANGE }, Esper = { GRN, WHT }, Shadow = { VIOLET, SILV } }
+local BLADE = { Sukuna = true, Breath = true, Shadow = true }
+m1Combo = function(r, u, n, color) -- 4-hit combo: different body pose, trail, arc, sound for each hit; hit 4 is a finisher
+local look = r.CFrame.LookVector
+local T = fwd(r, 3.8, 1.3)
+local col2 = u and WHT or color
+local names = BLADE[TS.set] and { "slash", "slash", "uppercut", "spin" } or { "jab", "hook", "uppercut", "kick" }
+pose(names[n], n == 4 and 0.45 or 0.28)
+sfx(S.slash, 0.55 + 0.07 * n, 0.95 + 0.14 * n)
+streak(r, color, n == 4 and 14 or 7, n == 4 and 1 or 0.5)
+burst(T, color, 3 + n, 0.2)
+if n == 1 then
+arc(T, look, math.rad(30), color, 4, -1.2, 1.2, 0.16, 1.1)
+elseif n == 2 then
+arc(T, look, math.rad(-30), col2, 4, 1.2, -1.2, 0.16, 1.1)
+elseif n == 3 then
+arc(T, look, math.rad(90), color, 4.5, -1.3, 1.3, 0.17, 1.3)
+sfx(S.thump, 0.5, 1.4)
+shake(0.15, 0.12)
+else
+arc(T, look, math.rad(60), color, 5, -1.4, 1.4, 0.2, 1.6)
+arc(T, look, math.rad(-60), col2, 5, 1.4, -1.4, 0.2, 1.6)
+ring(CF(T, T + look), color, 3, u and 28 or 18, 0.4, true)
+impact(fwd(r, 5, 1.2), color, u and 12 or 8)
+fov(4, 0.3)
+end
+if u then ghost(color, 0.3, 0.5) end
+end
+local function upgradeMove(key, fn, ult)
+return function(r, ...)
+local set = SETS[key]
+local col = set.aura
+castCircle(r, col, ult and 20 or 11, ult and 1.6 or 0.7)
+orbiters(r, SIGC[key], ult and 1.5 or 0.6, ult and 6 or 3.6)
+trailBody(col, ult and 1.4 or 0.5)
+sfx(S.whoosh, ult and 1 or 0.6, ult and 0.6 or 1.3)
+sfx(S.ping, 0.4, ult and 0.5 or 1.6)
+if ult then
+letterbox(3)
+speedLines(col, 0.7)
+bloomPulse(1.2, 2.4)
+tint(col, 0.25, 0.12, 2.2)
+crack(r, col, 26)
+pillar(r.Position - V3(0, 2.9, 0), col, 50, 5, 1)
+sfx(S.bass, 1.3, 0.55)
+pose("charge", 0.45)
+shake(0.35, 0.4)
+task.wait(0.42)
+end
+local ok, e = pcall(fn, r, ...)
+if ult then
+ring(r.Position, WHT, 4, 60, 0.8)
+fov(8, 0.7)
+end
+if not ok then error(e, 0) end
+end
+end
+for key, set in pairs(SETS) do
+for i = 1, 4 do
+if set.base[i] then set.base[i] = upgradeMove(key, set.base[i], false) end
+if set.ult[i] then set.ult[i] = upgradeMove(key, set.ult[i], true) end
+end
+local en = set.enter
+set.enter = function(r)
+letterbox(2.2)
+bloomPulse(1.5, 2)
+crack(r, set.aura, 34)
+pillar(r.Position - V3(0, 2.9, 0), set.aura, 70, 8, 1.4)
+castCircle(r, set.aura, 26, 2)
+speedLines(set.aura, 0.9)
+orbiters(r, SIGC[key], 2.2, 7)
+sfx(S.bomb, 0.8, 0.6)
+pcall(en, r)
+end
+end
 
 -- ===== hooking the game's own buttons =====
 local KEYS = { [Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4 }
@@ -26794,7 +27095,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.29")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.30")
+addLabel(page, "V40.30: Strongest Battlegrounds movesets rebuilt on a new effects engine: layered reverb sounds, smooth camera shake, flying shards, echo rings, spinning cast circles, orbiting orbs, afterimage trails, ground cracks and light pillars on every move; ults now get cinematic bars, speed lines, bloom, a charge-up pose and a big settle shockwave; M1 is a 4-hit combo with a different pose, arc and sound per hit; new body poses (jab, hook, lunge, charge, slam, dual cast).")
 addLabel(page, "V40.29: The Strongest Battlegrounds Custom Movesets upgraded. M1 now works on phones (hooks the game's own M1 button and adds an HH M1 button), M1 is a 4-hit combo with a finisher, and Hero Hunter, Wild Psychic and Deadly Ninja get their own movesets with all different base and ult moves 1-4.")
 addLabel(page, "V40.28: FULL MOBILE + PC. Phones and tablets are detected automatically: the window fills the screen with bigger tap targets, the HH button opens and closes the menu, the fly pad works with the thumbstick, and the Performance HUD can be dragged with a finger. Faster everywhere: fixed-colour themes no longer wake up every frame, animated themes slow down while the menu is hidden, and on phones UI Effects start OFF and FPS Boost starts ON (both can be changed in Settings / Performance).")
 addLabel(page, "V40.10 FIX: the orbit mode no longer jumps by itself. Loading a profile (on join or when you tap one) used to press the Mode button only 40 times, but there are 118 modes, so it landed on a wrong, random-looking mode. It now presses until the saved mode is reached, and Auto Cycle Modes / Auto Barrage are never switched back on by a saved profile.")
