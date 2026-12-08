@@ -4,13 +4,13 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.27", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.28", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
 }
 -- ============================================================
--- HEH HEH MENU BOUNDLESS PC-ONLY (version number = HH_UPDATE.version at the top) (now with Snipe For Animals and Bubble Gum Simulator) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- HEH HEH MENU BOUNDLESS PC + MOBILE (version number = HH_UPDATE.version at the top) (now with Snipe For Animals, Bubble Gum Simulator and The Strongest Battlegrounds) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -27,7 +27,7 @@ local t0 = os.clock()
 while not player.Character and os.clock() - t0 < 15 do task.wait(0.2) end
 end
 local mouse = player:GetMouse()
-local IS_TOUCH = false -- PC-only build: always use the desktop layout, even on a touchscreen laptop
+local IS_TOUCH = UIS.TouchEnabled and not UIS.KeyboardEnabled -- v40.28: phones / tablets get the touch layout, PCs (even touchscreen laptops) keep the desktop layout
 local BTN_H = IS_TOUCH and 44 or 36
 local FONT = Enum.Font.Arcade
 local ANIMS = {
@@ -289,6 +289,8 @@ elseif pid == 134649509355224 or game.GameId == 10776692342 then
 GS.current = "SFA"
 elseif pid == 2512643572 or pid == 85896571713843 or pid == 80630096603395 or string.find(string.lower(game.Name), "bubble gum simulator", 1, true) ~= nil then
 GS.current = "BGS"
+elseif pid == 10449761463 or game.GameId == 3808081382 or string.find(string.lower(game.Name), "strongest battlegrounds", 1, true) ~= nil then
+GS.current = "TSB"
 end
 end
 function GS.id(prefix, name)
@@ -619,6 +621,7 @@ local DESIGN_W, DESIGN_H = 520, 460 -- v36: wider window (sidebar layout)
 function MOB.fit() -- auto scale: the window grows / shrinks to fit any screen (phone, tablet, small or huge monitor)
 local v = MOB.vps()
 local fitS = math.min((v.X - 16) / DESIGN_W, (v.Y - 56) / DESIGN_H) -- never bigger than the screen
+if IS_TOUCH then return math.clamp(math.min(fitS, 1.15) * math.min(MOB.userScale or 1, 1.2), 0.5, 1.4) end -- v40.28: phones fill the screen, big tap targets
 local refS = math.min(v.X / 1920, v.Y / 1080) * 1.4 -- v36: scales with the screen's resolution (1080p = 1.4, 4K = 2.2+, small laptops shrink)
 local s = math.min(math.min(fitS, refS) * (MOB.userScale or 1), fitS) -- the window can never be sized past the screen
 return math.clamp(s, 0.4, IS_TOUCH and 1.4 or 2.4)
@@ -1326,7 +1329,8 @@ end
 task.spawn(function()
 local h, f, ph = 0, 0, 0
 while gui.Parent do
-local dt = task.wait()
+local anim = themeName == "Rainbow" or MOB.curPal ~= nil
+local dt = task.wait(anim and (main.Visible and 0 or 0.15) or 0.4) -- v40.28: no per-frame wake-ups for a fixed colour
 local c
 local spd = MOB.themeSpeed or 1
 if themeName == "Rainbow" then
@@ -4421,7 +4425,7 @@ refresh()
 apply(on)
 return function(v) on = v store.set(key, v) refresh() apply(v) end
 end
-local fxSet = optToggle("UI Effects", "uiFx", true, function(v) MOB.fxOn = v end)
+local fxSet = optToggle("UI Effects", "uiFx", not IS_TOUCH, function(v) MOB.fxOn = v end)
 do -- v37.77: glossy UI + loader music options
 optToggle("Glossy UI (shine on every button)", "glossUI", false, function(v) MOB.setGloss(v) end)
 addStepper(extraP, "Gloss Strength", 1, 10, 1, MOB.glossStr, function(v) MOB.glossStr = v MOB.setGloss() MOB.saveSoon("glossStr", v) end)
@@ -19199,7 +19203,7 @@ end)
 UG.tog.keepAlive = true -- respawn must not restart Ultra / Auto Quest / Auto Grind
 if questT then questT.keepAlive = true end
 if BF.grindTog then BF.grindTog.keepAlive = true end
-addLabel(gamesP, "PC hotkeys: F6 = Auto Grind, F7 = Auto Quest + Farm, F8 = ULTRA FAST GRIND (RightShift hides / shows the menu).")
+addLabel(gamesP, "PC hotkeys: F6 = Auto Grind, F7 = Auto Quest + Farm, F8 = ULTRA FAST GRIND (RightShift hides / shows the menu). On mobile use the buttons in this tab and the HH button.")
 do
 UIS.InputBegan:Connect(function(i, gp)
 if gp or unloaded then return end
@@ -23821,6 +23825,484 @@ pcall(function() addLabel(gamesP, "Bubble Gum Simulator tools hit an error while
 end
 end)()
 task.wait()
+;(function() -- v40.29 THE STRONGEST BATTLEGROUNDS: custom client-side movesets (local VFX + SFX + animation)
+local okT, errT = pcall(function()
+local GS = MOB.GS
+GS.key = "TSB"
+addGameBanner(gamesP, "THE STRONGEST BATTLEGROUNDS", true)
+local function inTSB()
+return game.PlaceId == 10449761463 or game.GameId == 3808081382
+or string.find(string.lower(game.Name), "strongest battlegrounds", 1, true) ~= nil
+end
+addLabel(gamesP, inTSB()
+and "Detected: The Strongest Battlegrounds. Custom Movesets uses the game's own buttons: left click (M1) and the 1-4 move keys (on phones, the game's own hotbar buttons). When you use one, your screen also plays the chosen moveset's effects, sounds and a pose animation on top. This is local only: the real move still happens and other players see the normal one. Nothing is sent to the server. Effects can show while the real move is on cooldown."
+or "This does not look like The Strongest Battlegrounds, so these tools won't do anything here.")
+
+local TweenService = game:GetService("TweenService")
+local V3 = Vector3.new
+local TS = { on = false, vol = 1, last = {}, conns = {}, set = "Gojo" }
+
+-- ===== sounds (built-in Roblox sounds, so they always load; swap any for your own rbxassetid) =====
+local S = {
+slash = "rbxasset://sounds/swordslash.wav", lunge = "rbxasset://sounds/swordlunge.wav",
+rocket = "rbxasset://sounds/Rocket shot.wav", whoosh = "rbxasset://sounds/Rocket whoosh 01.wav",
+boom = "rbxasset://sounds/impact_explosion_03.mp3", ping = "rbxasset://sounds/electronicpingshort.wav",
+glass = "rbxasset://sounds/glassbreak.wav", bass = "rbxasset://sounds/bass.mp3",
+}
+-- ===== pose animations (Roblox emote animations; swap for any animation id you own) =====
+local AN = {
+point = { 507770453, 128853357 }, cheer = { 507770677, 129423030 }, wave = { 507770239, 128777973 },
+salute = { 3360689775, nil }, tilt = { 3360692915, nil }, shrug = { 3576968026, nil },
+}
+local BLUE, RED, PURPLE = Color3.fromRGB(70, 140, 255), Color3.fromRGB(255, 50, 60), Color3.fromRGB(190, 70, 255)
+local WHT, CYAN, ORANGE, GOLD = Color3.new(1, 1, 1), Color3.fromRGB(90, 220, 255), Color3.fromRGB(255, 140, 30), Color3.fromRGB(255, 220, 60)
+local DARKRED = Color3.fromRGB(120, 0, 10)
+
+local folder = Instance.new("Folder")
+folder.Name = "HH_TSB_FX"
+folder.Parent = workspace
+
+local function rootp()
+local ch = player.Character
+local h = ch and ch:FindFirstChildOfClass("Humanoid")
+local r = ch and ch:FindFirstChild("HumanoidRootPart")
+if h and r and h.Health > 0 then return r, h end
+end
+local function sfx(id, v, pitch)
+local r = rootp()
+if not r then return end
+pcall(function()
+local s = Instance.new("Sound")
+s.SoundId = id
+s.Volume = math.clamp((v or 1) * TS.vol, 0, 10)
+s.PlaybackSpeed = pitch or 1
+s.Parent = r
+s:Play()
+Debris:AddItem(s, 6)
+end)
+end
+local function anim(key, speed, dur)
+local _, hum = rootp()
+local a = AN[key]
+if not hum or not a then return end
+local id = hum.RigType == Enum.HumanoidRigType.R6 and a[2] or a[1]
+if not id then return end
+pcall(function()
+local an = Instance.new("Animation")
+an.AnimationId = "rbxassetid://" .. id
+local loader = hum:FindFirstChildOfClass("Animator") or hum
+local tr = loader:LoadAnimation(an)
+tr.Priority = Enum.AnimationPriority.Action4
+tr.Looped = false
+tr:Play(0.1, 1, speed or 1)
+task.delay(dur or 1.2, function() pcall(function() tr:Stop(0.25) end) end)
+end)
+end
+local function part(shape, size, color, cf, transp, life)
+local p = Instance.new("Part")
+p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+p.Material = Enum.Material.Neon
+p.Shape = shape
+p.Size = size
+p.Color = color
+p.CFrame = cf
+p.Transparency = transp or 0
+p.Parent = folder
+Debris:AddItem(p, life or 2)
+return p
+end
+local function tween(p, t, props, style)
+TweenService:Create(p, TweenInfo.new(t, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+local function sparks(p, color, n, speed, size)
+local e = Instance.new("ParticleEmitter")
+e.Texture = "rbxasset://textures/particles/sparkles_main.dng"
+e.Color = ColorSequence.new(color)
+e.LightEmission = 1
+e.Lifetime = NumberRange.new(0.4, 0.9)
+e.Speed = NumberRange.new(speed * 0.5, speed)
+e.SpreadAngle = Vector2.new(180, 180)
+e.Rate = 0
+e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, size), NumberSequenceKeypoint.new(1, 0) })
+e.Parent = p
+if n > 0 then e:Emit(n) end
+return e
+end
+local function burst(pos, color, size, life)
+local p = part(Enum.PartType.Ball, V3(1, 1, 1) * size * 0.25, color, CFrame.new(pos), 0.1, life + 1)
+tween(p, life, { Size = V3(1, 1, 1) * size, Transparency = 1 })
+sparks(p, color, math.floor(size * 2), size * 1.5, 1.2)
+end
+local function ring(pos, color, s, big, life)
+local p = part(Enum.PartType.Cylinder, V3(0.25, s, s), color, CFrame.new(pos) * CFrame.Angles(0, 0, math.pi / 2), 0.2, life + 0.3)
+tween(p, life, { Size = V3(0.25, big, big), Transparency = 1 })
+end
+local function slash(center, color, len, thick, life)
+local cf = CFrame.new(center) * CFrame.Angles(math.rad(math.random(0, 360)), math.rad(math.random(0, 360)), math.rad(math.random(0, 360)))
+local p = part(Enum.PartType.Block, V3(thick, thick, len), color, cf, 0, life + 0.3)
+tween(p, life, { Transparency = 1, Size = V3(0.03, 0.03, len * 1.3) })
+end
+local function projectile(cf, color, size, dist, t, onEnd)
+local p = part(Enum.PartType.Ball, V3(1, 1, 1) * size, color, cf, 0, t + 1)
+local l = Instance.new("PointLight")
+l.Color, l.Range, l.Brightness = color, size * 3, 3
+l.Parent = p
+local e = sparks(p, color, 0, size * 2, size * 0.25)
+e.Rate = 60
+tween(p, t, { CFrame = cf * CFrame.new(0, 0, -dist) }, Enum.EasingStyle.Linear)
+task.delay(t, function()
+local pos = p.Position
+e.Enabled = false
+p.Transparency = 1
+if onEnd then pcall(onEnd, pos) end
+end)
+return p
+end
+local function flash(color, t, startT)
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if not pg then return end
+local g = Instance.new("ScreenGui")
+g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "HH_TSB_Flash", true, false, 50
+g.Parent = pg
+local f = Instance.new("Frame")
+f.Size = UDim2.fromScale(1, 1)
+f.BackgroundColor3 = color
+f.BorderSizePixel = 0
+f.BackgroundTransparency = startT or 0.2
+f.Parent = g
+TweenService:Create(f, TweenInfo.new(t), { BackgroundTransparency = 1 }):Play()
+Debris:AddItem(g, t + 0.3)
+end
+local function tint(color, sat, con, dur)
+local cc = Instance.new("ColorCorrectionEffect")
+cc.Parent = Lighting
+TweenService:Create(cc, TweenInfo.new(0.4), { TintColor = color, Saturation = sat, Contrast = con }):Play()
+task.delay(dur, function()
+TweenService:Create(cc, TweenInfo.new(0.8), { TintColor = WHT, Saturation = 0, Contrast = 0 }):Play()
+end)
+Debris:AddItem(cc, dur + 2)
+end
+local function shake(power, t)
+local _, hum = rootp()
+if not hum then return end
+task.spawn(function()
+local t0 = os.clock()
+while os.clock() - t0 < t and hum.Parent do
+hum.CameraOffset = V3((math.random() - 0.5) * power, (math.random() - 0.5) * power, 0)
+RunService.RenderStepped:Wait()
+end
+hum.CameraOffset = V3(0, 0, 0)
+end)
+end
+
+-- ===== the movesets: [0] = M1, [1]-[4] = the game's four move keys =====
+local SETS = {}
+SETS.Gojo = {
+label = "Gojo - Limitless", list = "M1 cursed spark | 1 Blue | 2 Red | 3 Hollow Purple | 4 Domain: Infinite Void",
+cd = { 0.2, 2.5, 2, 4, 8 },
+[0] = function(r)
+local pos = (r.CFrame * CFrame.new(0, 0.5, -3.5)).Position
+burst(pos, CYAN, 4, 0.25)
+sfx(S.slash, 0.5, 1.5)
+end,
+[1] = function(r)
+anim("point", 1, 1.6)
+sfx(S.bass, 1.2, 1.4)
+local cf = r.CFrame * CFrame.new(0, 1, -9)
+local orb = part(Enum.PartType.Ball, V3(1, 1, 1) * 2, BLUE, cf, 0, 3)
+tween(orb, 0.5, { Size = V3(1, 1, 1) * 6 })
+local l = Instance.new("PointLight")
+l.Color, l.Range, l.Brightness = BLUE, 30, 4
+l.Parent = orb
+for k = 0, 4 do task.delay(k * 0.25, function() ring(cf.Position, BLUE, 20, 2, 0.5) end) end
+task.delay(1.4, function()
+burst(cf.Position, BLUE, 16, 0.5)
+tween(orb, 0.4, { Size = V3(0, 0, 0), Transparency = 1 })
+shake(0.6, 0.3)
+end)
+end,
+[2] = function(r)
+anim("point", 1.2, 1.2)
+sfx(S.rocket, 1.2, 0.8)
+projectile(r.CFrame * CFrame.new(0, 1, -4), RED, 5, 70, 0.6, function(pos)
+burst(pos, RED, 22, 0.6)
+ring(pos, RED, 6, 40, 0.6)
+sfx(S.boom, 1.2, 0.8)
+shake(1, 0.4)
+end)
+end,
+[3] = function(r)
+anim("cheer", 1.3, 1.5)
+local base = r.CFrame
+local b = part(Enum.PartType.Ball, V3(4, 4, 4), BLUE, base * CFrame.new(-7, 2, -6), 0, 2)
+local rd = part(Enum.PartType.Ball, V3(4, 4, 4), RED, base * CFrame.new(7, 2, -6), 0, 2)
+tween(b, 0.7, { CFrame = base * CFrame.new(0, 2, -9) }, Enum.EasingStyle.Linear)
+tween(rd, 0.7, { CFrame = base * CFrame.new(0, 2, -9) }, Enum.EasingStyle.Linear)
+sfx(S.whoosh, 1, 0.7)
+task.wait(0.75)
+b:Destroy() rd:Destroy()
+local r2 = rootp()
+if not r2 then return end
+local cf = r2.CFrame * CFrame.new(0, 2, -9)
+burst(cf.Position, PURPLE, 18, 0.6)
+flash(PURPLE, 0.5, 0.6)
+sfx(S.boom, 1.2, 0.6)
+projectile(cf, PURPLE, 11, 100, 1, function(pos)
+burst(pos, PURPLE, 45, 0.9)
+ring(pos, PURPLE, 10, 80, 0.9)
+ring(pos, WHT, 6, 50, 0.7)
+shake(1.6, 0.7)
+sfx(S.boom, 1.5, 0.5)
+end)
+end,
+[4] = function(r)
+anim("salute", 1, 2)
+flash(WHT, 1.2, 0)
+sfx(S.glass, 1.3, 0.7)
+sfx(S.bass, 1.5, 0.5)
+tint(Color3.fromRGB(70, 40, 140), -0.5, 0.3, 6)
+local pos = r.Position
+local a = part(Enum.PartType.Ball, V3(1, 1, 1), WHT, CFrame.new(pos), 1, 8)
+local e = sparks(a, WHT, 250, 40, 0.8)
+e.Lifetime = NumberRange.new(2, 4)
+for k = 1, 5 do task.delay(k * 0.2, function() ring(pos, k % 2 == 0 and WHT or PURPLE, 6, 90, 1.2) end) end
+shake(1.2, 1.5)
+end,
+}
+SETS.Sukuna = {
+label = "Sukuna - Malevolent Shrine", list = "M1 cut spark | 1 Dismantle | 2 Cleave | 3 Fuga | 4 Domain: Malevolent Shrine",
+cd = { 0.2, 2.5, 2.5, 4, 8 },
+[0] = function(r)
+local pos = (r.CFrame * CFrame.new(0, 0.5, -3.5)).Position
+slash(pos, RED, 5, 0.25, 0.25)
+sfx(S.slash, 0.6, 1.3)
+end,
+[1] = function(r)
+anim("point", 1.4, 1)
+for k = 1, 9 do
+task.delay(k * 0.06, function()
+local rr = rootp()
+if not rr then return end
+local p = (rr.CFrame * CFrame.new(math.random(-9, 9), math.random(0, 6), -math.random(6, 22))).Position
+slash(p, WHT, math.random(8, 16), 0.2, 0.3)
+sfx(S.slash, 0.5, 1.2 + math.random() * 0.5)
+end)
+end
+end,
+[2] = function(r)
+anim("wave", 1.5, 1)
+local pos = (r.CFrame * CFrame.new(0, 1, -14)).Position
+local cf = CFrame.new(pos, pos + r.CFrame.LookVector) * CFrame.Angles(0, 0, math.rad(35))
+local p = part(Enum.PartType.Block, V3(0.5, 0.5, 30), RED, cf * CFrame.Angles(0, math.rad(90), 0), 0, 1)
+tween(p, 0.35, { Size = V3(0.05, 0.05, 40), Transparency = 1 })
+burst(pos, RED, 10, 0.4)
+sfx(S.lunge, 1.3, 0.7)
+shake(0.8, 0.25)
+end,
+[3] = function(r)
+anim("point", 1, 1.4)
+sfx(S.rocket, 1.3, 0.6)
+local cf = r.CFrame * CFrame.new(0, 1.5, -4)
+burst(cf.Position, ORANGE, 8, 0.4)
+task.wait(0.35)
+projectile(cf, ORANGE, 4, 95, 0.5, function(pos)
+burst(pos, ORANGE, 32, 0.8)
+ring(pos, ORANGE, 8, 55, 0.7)
+flash(ORANGE, 0.4, 0.75)
+sfx(S.boom, 1.4, 0.7)
+shake(1.3, 0.6)
+end)
+end,
+[4] = function(r)
+anim("cheer", 0.8, 3)
+flash(RED, 1, 0.1)
+sfx(S.bass, 1.5, 0.45)
+sfx(S.glass, 1, 0.6)
+tint(Color3.fromRGB(255, 70, 70), -0.2, 0.35, 6)
+local pos = r.Position
+for k = 1, 4 do
+local a = k * math.pi / 2 + 0.6
+part(Enum.PartType.Block, V3(3, 34, 3), DARKRED, CFrame.new(pos + V3(math.cos(a) * 22, 15, math.sin(a) * 22)), 0.15, 6)
+end
+ring(pos, RED, 6, 80, 1)
+for k = 1, 22 do
+task.delay(k * 0.13, function()
+local rr = rootp()
+local c = rr and rr.Position or pos
+local a, d = math.random() * math.pi * 2, math.random(3, 22)
+slash(c + V3(math.cos(a) * d, math.random(0, 8), math.sin(a) * d), k % 3 == 0 and WHT or RED, math.random(10, 22), 0.25, 0.3)
+if k % 3 == 0 then sfx(S.slash, 0.6, 0.9 + math.random() * 0.6) end
+end)
+end
+shake(0.9, 3)
+end,
+}
+SETS.Saiyan = {
+label = "Saiyan - Ki Warrior", list = "M1 ki punch | 1 Kamehameha | 2 Ki Barrage | 3 Instant Transmission | 4 Super Saiyan",
+cd = { 0.2, 4, 3, 2.5, 12 },
+[0] = function(r)
+local pos = (r.CFrame * CFrame.new(0, 0.5, -3.5)).Position
+burst(pos, GOLD, 4, 0.25)
+sfx(S.ping, 0.5, 1.8)
+end,
+[1] = function(r)
+anim("point", 0.9, 2)
+sfx(S.whoosh, 1, 0.9)
+local cf = r.CFrame * CFrame.new(0, 0.5, -3)
+local orb = part(Enum.PartType.Ball, V3(1, 1, 1), CYAN, cf, 0, 3)
+tween(orb, 0.9, { Size = V3(1, 1, 1) * 5 })
+sparks(orb, CYAN, 40, 12, 0.8)
+task.wait(0.95)
+local r2 = rootp()
+if not r2 then return end
+local c2 = r2.CFrame
+local beam = part(Enum.PartType.Block, V3(4, 4, 90), CYAN, c2 * CFrame.new(0, 0.5, -48), 0.05, 2)
+tween(beam, 1.2, { Size = V3(0.3, 0.3, 90), Transparency = 1 })
+tween(orb, 0.3, { Transparency = 1 })
+sfx(S.rocket, 1.5, 0.6)
+sfx(S.boom, 1, 0.9)
+shake(1, 0.9)
+local endPos = (c2 * CFrame.new(0, 0.5, -93)).Position
+burst(endPos, CYAN, 24, 0.7)
+ring(endPos, CYAN, 6, 50, 0.7)
+end,
+[2] = function(r)
+anim("wave", 1.6, 1.2)
+for k = 1, 10 do
+task.delay(k * 0.07, function()
+local rr = rootp()
+if not rr then return end
+local cf = rr.CFrame * CFrame.new(math.random(-3, 3), 1 + math.random(0, 2), -3) * CFrame.Angles(math.rad(math.random(-6, 6)), math.rad(math.random(-8, 8)), 0)
+sfx(S.ping, 0.4, 1.3 + math.random() * 0.5)
+projectile(cf, GOLD, 1.6, 60, 0.4, function(pos) burst(pos, GOLD, 5, 0.3) end)
+end)
+end
+end,
+[3] = function(r)
+anim("tilt", 1.5, 0.8)
+flash(WHT, 0.5, 0.35)
+sfx(S.ping, 1.2, 0.6)
+sfx(S.whoosh, 0.8, 1.6)
+local pos = r.Position
+burst(pos, WHT, 10, 0.4)
+ring(pos, CYAN, 4, 24, 0.5)
+task.delay(0.12, function()
+local rr = rootp()
+if not rr then return end
+burst((rr.CFrame * CFrame.new(0, 0, -20)).Position, WHT, 8, 0.4)
+end)
+end,
+[4] = function(r)
+anim("cheer", 0.9, 2)
+flash(GOLD, 1, 0.1)
+sfx(S.bass, 1.5, 0.7)
+sfx(S.whoosh, 1.2, 0.5)
+tint(Color3.fromRGB(255, 240, 170), 0.2, 0.15, 5)
+shake(1.2, 1.2)
+ring(r.Position, GOLD, 6, 60, 1)
+local p = part(Enum.PartType.Ball, V3(1, 1, 1), GOLD, r.CFrame, 1, 12)
+p.Anchored = false
+local w = Instance.new("WeldConstraint")
+local hrp = r
+p.CFrame = hrp.CFrame
+w.Part0, w.Part1, w.Parent = hrp, p, p
+local e = sparks(p, GOLD, 0, 12, 1.4)
+e.Rate = 70
+e.Lifetime = NumberRange.new(0.5, 1.1)
+e.Acceleration = V3(0, 14, 0)
+local l = Instance.new("PointLight")
+l.Color, l.Range, l.Brightness = GOLD, 28, 3
+l.Parent = p
+task.delay(9, function() e.Enabled = false l.Enabled = false end)
+end,
+}
+
+-- ===== hooking the game's own buttons =====
+local KEYS = { [Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4 }
+local function fire(slot)
+if not TS.on then return end
+local set = SETS[TS.set]
+local fn = set and set[slot]
+if not fn then return end
+local now = os.clock()
+if now - (TS.last[slot] or 0) < set.cd[slot + 1] then return end
+local r = rootp()
+if not r then return end
+TS.last[slot] = now
+task.spawn(function() pcall(fn, r) end)
+end
+local function stopHooks()
+for _, c in ipairs(TS.conns) do pcall(function() c:Disconnect() end) end
+TS.conns = {}
+end
+local function startHooks()
+stopHooks()
+TS.on = true
+table.insert(TS.conns, UIS.InputBegan:Connect(function(i, gp)
+if UIS:GetFocusedTextBox() then return end
+if i.UserInputType == Enum.UserInputType.MouseButton1 then
+if not gp then fire(0) end
+elseif i.UserInputType == Enum.UserInputType.Keyboard then
+local s = KEYS[i.KeyCode]
+if s then fire(s) end
+end
+end))
+if IS_TOUCH then -- phones: the game's own hotbar buttons equip a tool, so the tool's place in the bar is the move number
+local function hook(tool)
+if not tool:IsA("Tool") then return end
+table.insert(TS.conns, tool.Equipped:Connect(function()
+local bp = player:FindFirstChildOfClass("Backpack")
+local list = {}
+if bp then for _, t in ipairs(bp:GetChildren()) do if t:IsA("Tool") then table.insert(list, t.Name) end end end
+local ch = player.Character
+if ch then for _, t in ipairs(ch:GetChildren()) do if t:IsA("Tool") then table.insert(list, t.Name) end end end
+local idx = table.find(list, tool.Name)
+if idx and idx >= 1 and idx <= 4 then fire(idx) end
+end))
+end
+local bp = player:FindFirstChildOfClass("Backpack")
+if bp then
+for _, t in ipairs(bp:GetChildren()) do hook(t) end
+table.insert(TS.conns, bp.ChildAdded:Connect(hook))
+end
+end
+end
+
+-- ===== menu (no new ability buttons: just a switch + a moveset picker) =====
+local keysList = { "Gojo", "Sukuna", "Saiyan" }
+local idx = 1
+local infoL, pickBtn, reg
+local function refresh()
+local set = SETS[keysList[idx]]
+TS.set = keysList[idx]
+if pickBtn then pickBtn.Text = "Moveset: " .. set.label .. "   (tap to change)" end
+if infoL then infoL.Text = set.list end
+end
+addToggle(gamesP, "Custom Movesets", startHooks, function()
+TS.on = false
+stopHooks()
+end)
+pickBtn = addAction(gamesP, "Moveset", function()
+idx = idx % #keysList + 1
+refresh()
+if reg then GS.put(reg, keysList[idx]) end
+end)
+infoL = addLabel(gamesP, "")
+refresh()
+reg = GS.custom("moveset", function(v)
+idx = table.find(keysList, v) or 1
+refresh()
+end)
+addStepper(gamesP, "Moveset Volume", 0, 20, 1, 10, function(v) TS.vol = v / 10 end)
+GS.key = nil -- end of the Strongest Battlegrounds section
+end)
+MOB.GS.key = nil
+if not okT then
+MOB.dev.warn("[HehHehMenu] Strongest Battlegrounds tools failed to load: " .. tostring(errT))
+pcall(function() addLabel(gamesP, "Strongest Battlegrounds tools hit an error while loading: " .. tostring(errT)) end)
+end
+end)()
+task.wait()
 ;(function()
 pcall(function()
 local stopBtn = addAction(gamesP, "STOP ALL GAME BOTS (turns every Blox Fruits / Bee Swarm / Snipe For Animals / Bubble Gum bot off)", function()
@@ -23856,6 +24338,8 @@ elseif pid == 134649509355224 or game.GameId == 10776692342 then
 detected = "SNIPE FOR ANIMALS"
 elseif pid == 2512643572 or pid == 85896571713843 or pid == 80630096603395 or string.find(string.lower(game.Name), "bubble gum simulator", 1, true) ~= nil then
 detected = "BUBBLE GUM SIMULATOR"
+elseif pid == 10449761463 or game.GameId == 3808081382 or string.find(string.lower(game.Name), "strongest battlegrounds", 1, true) ~= nil then
+detected = "THE STRONGEST BATTLEGROUNDS"
 elseif workspace:FindFirstChild("Enemies") and player:FindFirstChild("Data") then
 detected = "BLOX"
 end
@@ -25109,7 +25593,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.10")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.28")
+addLabel(page, "V40.28: FULL MOBILE + PC. Phones and tablets are detected automatically: the window fills the screen with bigger tap targets, the HH button opens and closes the menu, the fly pad works with the thumbstick, and the Performance HUD can be dragged with a finger. Faster everywhere: fixed-colour themes no longer wake up every frame, animated themes slow down while the menu is hidden, and on phones UI Effects start OFF and FPS Boost starts ON (both can be changed in Settings / Performance).")
 addLabel(page, "V40.10 FIX: the orbit mode no longer jumps by itself. Loading a profile (on join or when you tap one) used to press the Mode button only 40 times, but there are 118 modes, so it landed on a wrong, random-looking mode. It now presses until the saved mode is reached, and Auto Cycle Modes / Auto Barrage are never switched back on by a saved profile.")
 addLabel(page, "V40.10: SMOOTHER + 20 OP orbit modes (99-118): Big Bang, Black Hole Jets, Dyson Sphere, Stargate, Titan Wings, Cosmic Web, Warp Core, Solar Prominence, Hydra, Tesla Coil, Space Station, Kaleidoscope, World Tree, Tidal Wave, Blade Tower, All-Seeing Eye, 4D Tesseract, Sunflower, Stonehenge, Supercell. Smoothness: orbit time is now filtered so frame-time spikes cannot jerk the ring, your body jitter is filtered out of the orbit centre, and the look-ahead uses smoothed speed. Bug fixes: new parts used to fill the shape in a pattern that put the first parts of arm/ring based modes (Hurricane, Kraken, Comets, Tentacles...) all in ONE arm, now they spread over every arm; Hurricane no longer produces NaN positions.")
 addLabel(page, "V40.09: SQUISH FIX + 20 more orbit modes (79-98): Nautilus, Hourglass, Torus, Hypno Disc, Warp Burst, Spider Web, Snowflake, Newton's Cradle, Rubik Cube, Searchlights, Coin Spin, Flag, Bonfire, Murmuration, Magnetic Field, Pyramid, Heartbeat Line, Pulse Shells, Trident, Gear. At high Orbit Speed the ring used to shrink and squash because the parts could not keep up with their moving targets (speed cap + spring lag). Parts now aim slightly AHEAD of their slot (lag compensation), the speed cap rises with orbit speed and the spring gets stiffer, so the shape stays full size at any speed.")
@@ -25391,18 +25876,18 @@ l.Parent = f
 H.gui, H.lbl = g, l
 local dragging, dragStart, startPos = false, nil, nil
 f.InputBegan:Connect(function(i)
-if i.UserInputType == Enum.UserInputType.MouseButton1 then
+if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
 dragging, dragStart, startPos = true, i.Position, f.Position
 end
 end)
 H.conns[#H.conns + 1] = UIS.InputChanged:Connect(function(i)
-if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
+if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
 local d = i.Position - dragStart
 f.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
 end
 end)
 H.conns[#H.conns + 1] = UIS.InputEnded:Connect(function(i)
-if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
 end)
 hudRender()
 end
@@ -25473,7 +25958,8 @@ sysText(),
 end
 addHeader(page, "TOOLS")
 addToggle(page, "Performance HUD (FPS / ping / RAM on screen, drag it)", hudOn, hudOff)
-addToggle(page, "FPS Boost (lower graphics, no particles / effects)", boostOn, boostOff)
+local boostT = addToggle(page, "FPS Boost (lower graphics, no particles / effects)", boostOn, boostOff)
+if IS_TOUCH and store.get("hhMobBoostInit", false) == false then store.set("hhMobBoostInit", true) pcall(boostT.set, true) end -- v40.28
 local function dropdown(title, options, default, onPick) -- same look as the game tabs' dropdowns (theirs is not in scope here)
 local cur, open, optBtns, mainB = default, false, {}, nil
 local function label() mainB.Text = title .. ": " .. cur .. "   (tap to change)" end
@@ -26091,7 +26577,7 @@ local tips = {
 "Tip: Settings has Turn ALL Mods OFF",
 "Tip: Extra has themes and a picture background",
 "Tip: Theme Studio makes custom colours, fonts and scanlines",
-"Tip: RightShift opens and closes the menu",
+"Tip: RightShift (or the HH button on mobile) opens and closes the menu",
 "Tip: the Performance tab shows your FPS, ping and RAM",
 }
 task.spawn(function()
