@@ -21879,6 +21879,7 @@ local okG, errG = pcall(function()
 local RS = game:GetService("ReplicatedStorage")
 local UIS = game:GetService("UserInputService")
 local PlayersSvc = game:GetService("Players")
+local PathSvc = game:GetService("PathfindingService")
 local GS = MOB.GS
 GS.key = "SFA"
 addGameBanner(gamesP, "SNIPE FOR ANIMALS", true)
@@ -21886,14 +21887,17 @@ local function inSFA()
 return game.PlaceId == 134649509355224 or game.GameId == 10776692342
 end
 addLabel(gamesP, inSFA()
-and "Detected: Snipe For Animals (Marde Studios). Auto Snipe aims your gun at the nearest animal and fires, Auto Train shoots your training dummies to raise Range, Auto Buy presses the Buy buttons in the shop menus (never Robux ones), and Equip Best keeps your highest earners on the plot. The game's animal, dummy and shop names are found by searching the game, so if an update renames them a feature may stop working: use Scan Game to see what was found. Use at your own risk."
+and "Detected: Snipe For Animals (Marde Studios). The game loop is: walk to the firing line, shoot an animal that is in Range, it hatches from an egg, Equip Best puts your highest earners in the pen, then you shoot the training dummy by your plot to raise Range, and buy guns / dummies / pen upgrades. Turn on Auto Snipe + Auto Train together and the bot walks between the firing line and your dummy by itself (snipe a few, place them, train, buy, repeat). Spots are found by searching the game; if it walks to the wrong place, stand on the right spot and use the Record buttons. Use at your own risk."
 or "This does not look like Snipe For Animals, so these tools won't do anything here.")
 local S = {
-snipe = false, train = false, buy = false, equip = false,
-t = { snipe = 0, train = 0, buy = 0, equip = 0 },
+snipe = false, train = false, buy = false, equip = false, running = false,
+t = { buy = 0, equip = 0 },
 busy = false, shotDelay = 0.35, trainDelay = 0.3, buyEvery = 3, buyMax = 12, equipEvery = 15,
-hidden = true, gun = "Auto", fire = "Both",
+catchGoal = 5, trainGoal = 60, hatchWait = 4, placeAfter = true,
+hidden = true, gun = "Auto", fire = "Both", move = "Walk, teleport if stuck",
 shots = 0, trained = 0, bought = 0, equipped = 0, note = "off",
+phase = "snipe", phaseN = 0, idleSince = nil, at = nil,
+lane = nil, dummy = nil, skip = setmetatable({}, { __mode = "k" }),
 }
 local sStatus
 local function setS(t)
@@ -21907,6 +21911,10 @@ local ch = player.Character
 local h = ch and ch:FindFirstChildOfClass("Humanoid")
 if not h or h.Health <= 0 then return nil end
 return ch:FindFirstChild("HumanoidRootPart")
+end
+local function hum()
+local ch = player.Character
+return ch and ch:FindFirstChildOfClass("Humanoid")
 end
 local function withLock(fn)
 local t0 = os.clock()
@@ -21924,7 +21932,7 @@ if string.find(s, w, 1, true) then return true end
 end
 return false
 end
--- ===== finding who owns what (plots / pens are usually tagged with the owner's name) =====
+-- ===== who owns what (plots / pens are usually tagged with the owner's name) =====
 local function ownerOf(inst)
 local a = inst
 local depth = 0
@@ -21943,11 +21951,17 @@ depth += 1
 end
 return nil
 end
-local ANIMAL_BAD = { "dummy", "training", "pen", "owned", "collected", "backpack", "shop" }
-local cache = { t = -100, animals = {}, dummies = {} }
 local function anyPart(m)
 return m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
 end
+local function posOf(inst)
+if inst:IsA("BasePart") then return inst.Position end
+local ok, cf = pcall(function() return inst:GetPivot() end)
+if ok and cf then return cf.Position end
+return nil
+end
+-- ===== finding animals, dummies and the firing spot =====
+local cache = { t = -100, ts = -100, animals = {}, dummies = {}, lanePos = nil, lanePrompt = nil }
 local function refreshTargets(force)
 if not force and os.clock() - cache.t < 3 then return end
 cache.t = os.clock()
@@ -21987,29 +22001,88 @@ end
 end
 cache.animals, cache.dummies = an, du
 end
-local function nearest(list)
+local LANE_WORDS = { "shootingspot", "shooting spot", "shootspot", "firingline", "firing line", "firing", "snipespot", "snipe spot", "sniping", "ledge", "mark" }
+local LANE_PROMPT = { "snipe", "shoot", "scope", "aim", "firing" }
+local function refreshSpots(force)
+if not force and os.clock() - cache.ts < 25 then return end
+cache.ts = os.clock()
 local root = hrp()
-if not root then return nil end
-local best, bd
+local bestPos, bestD, bestPrompt
+local n = 0
+for _, d in ipairs(workspace:GetDescendants()) do
+n += 1
+if n % 4000 == 0 then task.wait() end
+local pos, prompt
+if d:IsA("ProximityPrompt") then
+if d.Enabled and has(d.ActionText .. " " .. d.ObjectText, LANE_PROMPT) then
+local par = d.Parent
+pos = par and posOf(par)
+prompt = d
+end
+elseif d:IsA("BasePart") then
+if has(d.Name, LANE_WORDS) and not has(d.Name, { "animal", "dummy", "range", "market", "marker", "shop" }) then pos = d.Position end
+end
+if pos and ownerOf(d) ~= "other" then
+local dist = root and (pos - root.Position).Magnitude or 0
+if ownerOf(d) == "me" then dist = dist * 0.4 end
+if prompt then dist = dist * 0.7 end
+if not bestD or dist < bestD then bestPos, bestD, bestPrompt = pos, dist, prompt end
+end
+end
+cache.lanePos, cache.lanePrompt = bestPos, bestPrompt
+end
+local function sortedByDist(list)
+local root = hrp()
+local arr = {}
+if not root then return arr end
 for _, m in ipairs(list) do
 if m.Parent then
-local ok, cf = pcall(function() return m:GetPivot() end)
-if ok and cf then
-local d = (cf.Position - root.Position).Magnitude
-local mine = ownerOf(m) == "me"
-if mine then d = d * 0.5 end -- your own dummies first
-if not bd or d < bd then best, bd = m, d end
+local p = posOf(m)
+if p then
+local d = (p - root.Position).Magnitude
+if ownerOf(m) == "me" then d = d * 0.5 end
+table.insert(arr, { m = m, d = d })
 end
 end
 end
-return best
+table.sort(arr, function(a, b) return a.d < b.d end)
+return arr
 end
--- ===== the gun =====
-local GUNWORDS = { "gun", "rifle", "sniper", "scope", "blaster", "cannon", "sidekick", "core", "magma", "musket", "bolt" }
+local function outOfRange(m)
+for _, d in ipairs(m:GetDescendants()) do
+if d:IsA("TextLabel") and d.Visible then
+local t = lname(d.Text)
+if string.find(t, "max range", 1, true) or string.find(t, "too far", 1, true) then return true end
+end
+end
+return false
+end
+local function pickAnimal()
+local now = os.clock()
+local checked = 0
+for _, e in ipairs(sortedByDist(cache.animals)) do
+local until_ = S.skip[e.m]
+if not until_ or until_ < now then
+checked += 1
+if not outOfRange(e.m) then return e.m end
+if checked >= 12 then break end
+end
+end
+return nil
+end
+-- ===== the gun (guns are hotbar tools; caught animals can also sit in the backpack, so match by name / scripts) =====
+local GUNWORDS = { "gun", "rifle", "sniper", "scope", "blaster", "cannon", "sidekick", "core", "magma", "musket", "bolt", "carbine", "marksman", "bushwhacker" }
+local function looksLikeGun(t)
+if has(t.Name, GUNWORDS) then return true end
+for _, d in ipairs(t:GetDescendants()) do
+if d:IsA("LocalScript") or d:IsA("Script") or d:IsA("ModuleScript") then return true end
+end
+return false
+end
 local function gunTool()
 local ch = player.Character
-local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-if not hum or hum.Health <= 0 then return nil end
+local h = hum()
+if not ch or not h or h.Health <= 0 then return nil end
 local function pick(parent)
 if not parent then return nil end
 for _, t in ipairs(parent:GetChildren()) do
@@ -22019,25 +22092,116 @@ if t.Name == S.gun then return t end
 elseif has(t.Name, GUNWORDS) then return t end
 end
 end
+if S.gun == "Auto" then
+for _, t in ipairs(parent:GetChildren()) do
+if t:IsA("Tool") and looksLikeGun(t) then return t end
+end
+end
 return nil
 end
 local eq = pick(ch)
-if eq then return eq, hum end
-local bp = player:FindFirstChild("Backpack")
-local bt = pick(bp)
+if eq then return eq end
+local bt = pick(player:FindFirstChild("Backpack"))
 if bt then
-pcall(function() hum:EquipTool(bt) end)
+pcall(function() h:EquipTool(bt) end)
 task.wait(0.15)
-return bt, hum
+return bt
 end
-return nil, hum
+return nil
+end
+-- ===== walking =====
+local function walkTo(pos, stop)
+stop = stop or 6
+local root, h = hrp(), hum()
+if not root or not h then return false end
+if (root.Position - pos).Magnitude <= stop then return true end
+local function tp()
+local r = hrp()
+if r then r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0)) task.wait(0.3) end
+return r ~= nil
+end
+if S.move == "Teleport" then return tp() end
+local deadline = os.clock() + 25
+local path = PathSvc:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+local okp = pcall(function() path:ComputeAsync(root.Position, pos) end)
+local wps
+if okp and path.Status == Enum.PathStatus.Success then
+wps = path:GetWaypoints()
+else
+wps = { { Position = pos, Action = Enum.PathWaypointAction.Walk } }
+end
+for _, wp in ipairs(wps) do
+if unloaded or os.clock() > deadline then break end
+if wp.Action == Enum.PathWaypointAction.Jump then h.Jump = true end
+h:MoveTo(wp.Position)
+local t0 = os.clock()
+while os.clock() < deadline and not unloaded do
+root = hrp()
+if not root then return false end
+local flat = Vector3.new(root.Position.X - wp.Position.X, 0, root.Position.Z - wp.Position.Z)
+if flat.Magnitude < 4 then break end
+if os.clock() - t0 > 3 then h.Jump = true break end
+task.wait(0.1)
+end
+root = hrp()
+if root and (root.Position - pos).Magnitude <= stop then return true end
+end
+root = hrp()
+if root and (root.Position - pos).Magnitude <= stop + 4 then return true end
+if S.move == "Walk, teleport if stuck" then return tp() end
+return false
+end
+local function pressPrompt(p)
+if p and p.Parent and fireproximityprompt then
+pcall(fireproximityprompt, p)
+return true
+end
+return false
+end
+-- go to the firing line / the dummy (does nothing if already there)
+local function goLane()
+refreshSpots()
+local pos = S.lane or cache.lanePos
+if not pos then S.at = "lane" return true end -- no mark found: shoot from where you stand
+local root = hrp()
+if not root then return false end
+if (root.Position - pos).Magnitude > 8 then
+setS("walking to the firing line")
+if not walkTo(pos, 5) then return false end
+S.at = nil
+end
+if S.at ~= "lane" then
+S.at = "lane"
+if cache.lanePrompt and not S.lane then pressPrompt(cache.lanePrompt) task.wait(0.4) end
+end
+return true
+end
+local function goDummy(d)
+local pos = S.dummy or (d and posOf(d))
+if not pos then S.at = "dummy" return true end
+local root = hrp()
+if not root then return false end
+if (root.Position - pos).Magnitude > 14 then
+setS("walking to the training dummy")
+if not walkTo(pos, 10) then return false end
+end
+S.at = "dummy"
+return true
+end
+-- ===== shooting =====
+local function faceFlat(target)
+local root = hrp()
+if root then
+local flat = Vector3.new(target.X, root.Position.Y, target.Z)
+if (flat - root.Position).Magnitude > 0.5 then root.CFrame = CFrame.lookAt(root.Position, flat) end
+end
 end
 local function aimAt(model)
 local cam = workspace.CurrentCamera
-local ok, cf = pcall(function() return model:GetPivot() end)
-if not cam or not ok or not cf then return false end
+local target = posOf(model)
+if not cam or not target then return false end
+faceFlat(target)
 local pos = cam.CFrame.Position
-local target = cf.Position
 local base = CFrame.lookAt(pos, target)
 cam.CFrame = base
 local m = UIS:GetMouseLocation()
@@ -22068,19 +22232,7 @@ cam.CameraType = old == Enum.CameraType.Scriptable and Enum.CameraType.Custom or
 end)
 return fired
 end
--- ===== training dummies that use a prompt / click detector instead of the gun =====
-local function dummyPrompts()
-local out = {}
-for _, d in ipairs(workspace:GetDescendants()) do
-if d:IsA("ProximityPrompt") and d.Enabled then
-if has(d.ActionText .. " " .. d.ObjectText, { "train", "dummy" }) or has(d.Parent and d.Parent.Name or "", { "dummy" }) then
-if ownerOf(d) ~= "other" then table.insert(out, d) end
-end
-end
-end
-return out
-end
--- ===== shop buttons =====
+-- ===== shop / menu buttons =====
 local BAD_BUY = { "r$", "robux", "\u{E002}", "gamepass", "game pass", "vip", "premium", "gift", "donate" }
 local function visibleChain(b)
 local a = b
@@ -22098,7 +22250,7 @@ if d:IsA("TextLabel") or d:IsA("TextButton") then s = s .. " " .. d.Text end
 end
 return s
 end
-local function findButtons(words, mustNot)
+local function findButtons(words, mustNot, visibleOnly)
 local out = {}
 local pg = player:FindFirstChild("PlayerGui")
 if not pg then return out end
@@ -22117,7 +22269,7 @@ if has(anc.Name, { "robux", "gamepass", "products", "premium" }) then skip = tru
 anc = anc.Parent
 d += 1
 end
-if not skip and (S.hidden or visibleChain(b)) then table.insert(out, b) end
+if not skip and ((S.hidden and not visibleOnly) or visibleChain(b)) then table.insert(out, b) end
 end
 end
 end
@@ -22140,48 +22292,123 @@ did = pcall(firesignal, b.MouseButton1Click) or pcall(firesignal, b.Activated)
 end
 return did
 end
--- ===== the four jobs =====
-local function snipeCycle()
-refreshTargets()
-local a = nearest(cache.animals)
-if not a then setS("sniping: no animal in sight") return end
-if shootAt(a) then S.shots += 1 setS("sniping " .. a.Name) else setS("no way to fire (pick Gun / Fire method below)") end
+-- after a catch: close / confirm the hatch screen (never Sell), then put the animals in the pen with Equip Best
+local function dismissHatch()
+local list = findButtons({ "keep", "place", "continue", "collect", "claim", "next" }, { "sell", "buy", "delete", "discard", "equip best", "reroll" }, true)
+for _, b in ipairs(list) do
+if b.Parent then press(b) task.wait(0.15) end
 end
-local function trainCycle()
-refreshTargets()
-local d = nearest(cache.dummies)
-if d then
-if shootAt(d) then S.trained += 1 setS("training on " .. d.Name) else setS("no way to fire (pick Gun / Fire method below)") end
-return
 end
-local list = dummyPrompts()
-if #list > 0 and fireproximityprompt then
-local p = list[1]
-pcall(fireproximityprompt, p)
-S.trained += 1
-setS("training (prompt)")
+local function equipBest()
+local n = 0
+for _, b in ipairs(findButtons({ "equip best" }, nil)) do
+if b.Parent and press(b) then S.equipped += 1 n += 1 end
+task.wait(0.1)
+end
+return n
+end
+local function placeCatch()
+dismissHatch()
+return equipBest()
+end
+-- ===== the jobs =====
+local function snipeStep()
+refreshTargets()
+if not goLane() then setS("can't reach the firing line (stand on it and tap Record Firing Spot)") return "fail" end
+local a = pickAnimal()
+if not a then setS("sniping: waiting for an animal in Range") return "idle" end
+if shootAt(a) then
+S.shots += 1
+setS("sniped " .. a.Name .. ", waiting for the egg")
+task.wait(S.hatchWait)
+if a.Parent then S.skip[a] = os.clock() + 10 end -- still standing: probably out of Range, skip it for a bit
+if S.placeAfter then
+local n = placeCatch()
+setS(n > 0 and "placed catch in the pen (Equip Best)" or "caught, but Equip Best button not found")
 else
-setS("training: no dummy found (Scan Game)")
+dismissHatch()
 end
+return "shot"
+end
+setS("no way to fire (change Gun / Fire method below)")
+return "fail"
+end
+local function trainStep()
+refreshTargets()
+local d = sortedByDist(cache.dummies)[1]
+if not d then
+setS("training: no dummy found (Scan Game, or stand at it and tap Record Dummy Spot)")
+return "fail"
+end
+if not goDummy(d.m) then setS("can't reach the training dummy") return "fail" end
+if shootAt(d.m) then
+S.trained += 1
+setS("training on " .. d.m.Name)
+return "shot"
+end
+setS("no way to fire (change Gun / Fire method below)")
+return "fail"
+end
+local function huntStep()
+local both = S.snipe and S.train
+local phase = both and S.phase or (S.snipe and "snipe" or "train")
+if phase == "snipe" then
+local r = snipeStep()
+if both then
+if r == "shot" then S.phaseN += 1 S.idleSince = nil
+elseif r == "idle" then S.idleSince = S.idleSince or os.clock() end
+if S.phaseN >= S.catchGoal or (S.idleSince and os.clock() - S.idleSince > 8) then
+placeCatch()
+S.phase, S.phaseN, S.idleSince, S.at = "train", 0, nil, nil
+end
+end
+return S.shotDelay
+end
+local r = trainStep()
+if r == "shot" then S.phaseN += 1 end
+if both and (S.phaseN >= S.trainGoal or r == "fail") then
+S.phase, S.phaseN, S.at = "snipe", 0, nil
+end
+return S.trainDelay
+end
+local function ensureHunt()
+if S.running then return end
+S.running = true
+task.spawn(function()
+while (S.snipe or S.train) and not unloaded do
+local ok, res = pcall(huntStep)
+if not ok then setS("error: " .. tostring(res)) task.wait(2) res = 1 end
+task.wait(type(res) == "number" and res or 0.3)
+end
+S.running = false
+if not unloaded then S.at = nil end
+end)
+end
+local function dummyPromptsAndSigns()
+local out = {}
+for _, d in ipairs(workspace:GetDescendants()) do
+if d:IsA("ProximityPrompt") and d.Enabled then
+local txt = d.ActionText .. " " .. d.ObjectText
+if has(txt, { "buy", "purchase", "upgrade" }) and not has(txt, BAD_BUY) and ownerOf(d) ~= "other" then table.insert(out, d) end
+end
+end
+return out
 end
 local function buyCycle()
-local list = findButtons({ "buy", "purchase" }, { "equip" })
 local n = 0
-for _, b in ipairs(list) do
+for _, b in ipairs(findButtons({ "buy", "purchase" }, { "equip" })) do
 if not S.buy or unloaded or n >= S.buyMax then break end
 if b.Parent and press(b) then S.bought += 1 n += 1 end
 task.wait(0.08)
 end
-setS(n > 0 and ("buying (" .. n .. " presses)") or "buying: no Buy buttons found (open the shop once / Scan Game)")
-end
-local function equipCycle()
-local list = findButtons({ "equip best" }, nil)
-local n = 0
-for _, b in ipairs(list) do
-if b.Parent and press(b) then S.equipped += 1 n += 1 end
+if fireproximityprompt and n < S.buyMax then
+for _, p in ipairs(dummyPromptsAndSigns()) do
+if not S.buy or unloaded or n >= S.buyMax then break end
+if p.Parent and pressPrompt(p) then S.bought += 1 n += 1 end
 task.wait(0.1)
 end
-setS(n > 0 and "equipped best" or "equip best: button not found")
+end
+setS(n > 0 and ("buying (" .. n .. " presses)") or "buying: nothing to press yet")
 end
 local function loop(flag, wait_, fn)
 S.t[flag] += 1
@@ -22194,39 +22421,54 @@ task.wait(wait_())
 end
 end)
 end
+-- ===== menu =====
 local tSn, tTr, tBu, tEq
-local master = addToggle(gamesP, "AUTO EVERYTHING (snipe + train + buy + equip best)", function()
+local master = addToggle(gamesP, "AUTO EVERYTHING (walk, snipe, place, train, buy, equip best)", function()
 for _, t in ipairs({ tSn, tTr, tBu, tEq }) do if t then pcall(t.set, true) end end
 end, function()
 for _, t in ipairs({ tSn, tTr, tBu, tEq }) do if t then pcall(t.set, false) end end
 setS("off")
 end)
 sStatus = addLabel(gamesP, "Snipe For Animals: off")
-tSn = addToggle(gamesP, "Auto Snipe (aims at the nearest animal and fires)", function()
+tSn = addToggle(gamesP, "Auto Snipe (walks to the firing line, shoots, places the catch)", function()
 S.snipe = true
+S.phase, S.phaseN, S.at = "snipe", 0, nil
 setS("sniping")
-loop("snipe", function() return S.shotDelay end, snipeCycle)
-end, function() S.snipe = false S.t.snipe += 1 end)
-tTr = addToggle(gamesP, "Auto Train (shoots your training dummies for Range)", function()
+ensureHunt()
+end, function() S.snipe = false end)
+tTr = addToggle(gamesP, "Auto Train (walks to your dummy and shoots it for Range)", function()
 S.train = true
+S.at = nil
 setS("training")
-loop("train", function() return S.trainDelay end, trainCycle)
-end, function() S.train = false S.t.train += 1 end)
-tBu = addToggle(gamesP, "Auto Buy (presses Buy buttons in the shops, never Robux ones)", function()
+ensureHunt()
+end, function() S.train = false end)
+tBu = addToggle(gamesP, "Auto Buy (shop buttons + E-prompts for guns, dummies, upgrades; never Robux)", function()
 S.buy = true
 setS("buying")
 loop("buy", function() return S.buyEvery end, buyCycle)
 end, function() S.buy = false S.t.buy += 1 end)
-tEq = addToggle(gamesP, "Auto Equip Best (keeps your best animals on the plot)", function()
+tEq = addToggle(gamesP, "Auto Equip Best (keeps your best animals in the pen)", function()
 S.equip = true
-loop("equip", function() return S.equipEvery end, equipCycle)
+loop("equip", function() return S.equipEvery end, function() local n = equipBest() setS(n > 0 and "equipped best" or "equip best: button not found") end)
 end, function() S.equip = false S.t.equip += 1 end)
+addStepper(gamesP, "Catches before going to train (when Snipe + Train are both on)", 1, 50, 1, 5, function(v) S.catchGoal = v end)
+addStepper(gamesP, "Training shots per visit (when Snipe + Train are both on)", 5, 300, 5, 60, function(v) S.trainGoal = v end)
+addStepper(gamesP, "Wait for the egg to hatch after a shot (seconds)", 1, 15, 1, 4, function(v) S.hatchWait = v end)
 addStepper(gamesP, "Time between shots (ms)", 100, 2000, 50, 350, function(v) S.shotDelay = v / 1000 end)
 addStepper(gamesP, "Time between training shots (ms)", 100, 2000, 50, 300, function(v) S.trainDelay = v / 1000 end)
 addStepper(gamesP, "Shop check every (seconds)", 1, 60, 1, 3, function(v) S.buyEvery = v end)
 addStepper(gamesP, "Max Buy presses per check", 1, 40, 1, 12, function(v) S.buyMax = v end)
 addStepper(gamesP, "Equip Best every (seconds)", 5, 120, 5, 15, function(v) S.equipEvery = v end)
+addToggle(gamesP, "Place the catch in the pen right after every shot", function() S.placeAfter = true end, function() S.placeAfter = false end)
 addToggle(gamesP, "Auto Buy also presses Buy buttons in closed menus", function() S.hidden = true end, function() S.hidden = false end)
+local moveBtn
+moveBtn = addAction(gamesP, "Moving: " .. S.move .. " (tap to change)", function()
+local opts = { "Walk, teleport if stuck", "Walk only", "Teleport" }
+local i = table.find(opts, S.move) or 0
+S.move = opts[i % #opts + 1]
+moveBtn.Text = "Moving: " .. S.move .. " (tap to change)"
+moveBtn:SetAttribute("S", string.lower(moveBtn.Text))
+end)
 local gunBtn
 gunBtn = addAction(gamesP, "Gun: " .. S.gun .. " (tap to change)", function()
 local names = { "Auto" }
@@ -22250,26 +22492,37 @@ S.fire = opts[i % #opts + 1]
 fireBtn.Text = "Fire method: " .. S.fire .. " (tap to change)"
 fireBtn:SetAttribute("S", string.lower(fireBtn.Text))
 end)
-addAction(gamesP, "Scan Game (shows what animals, dummies, buttons and remotes were found)", function()
+addAction(gamesP, "Record Firing Spot (stand on the firing line first)", function()
+local r = hrp()
+if r then S.lane = r.Position setS("firing spot saved for this server") end
+end)
+addAction(gamesP, "Record Dummy Spot (stand next to your training dummy first)", function()
+local r = hrp()
+if r then S.dummy = r.Position setS("dummy spot saved for this server") end
+end)
+addAction(gamesP, "Forget recorded spots (use automatic search again)", function()
+S.lane, S.dummy = nil, nil
+cache.ts = -100
+setS("recorded spots cleared")
+end)
+addAction(gamesP, "Scan Game (shows what was found)", function()
 task.spawn(function()
 local ok, e = pcall(function()
 refreshTargets(true)
+refreshSpots(true)
 local tool = gunTool()
-local rem = {}
-for _, d in ipairs(RS:GetDescendants()) do
-if (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) and has(d.Name, { "snipe", "shoot", "fire", "train", "buy", "purchase", "equip" }) then
-if #rem < 8 then table.insert(rem, d.Name) end
-end
-end
-setS("found " .. #cache.animals .. " animals, " .. #cache.dummies .. " dummies, " .. #findButtons({ "buy", "purchase" }, { "equip" }) .. " buy buttons, gun: " .. (tool and tool.Name or "none") .. ", remotes: " .. (#rem > 0 and table.concat(rem, ", ") or "none matched"))
+local lane = S.lane or cache.lanePos
+local inRange = 0
+for _, m in ipairs(cache.animals) do if not outOfRange(m) then inRange += 1 end end
+setS("found " .. #cache.animals .. " animals (" .. inRange .. " in Range), " .. #cache.dummies .. " dummies, firing spot " .. (lane and (S.lane and "recorded" or "auto") or "NOT found") .. (cache.lanePrompt and " + prompt" or "") .. ", " .. #findButtons({ "buy", "purchase" }, { "equip" }) .. " buy buttons, equip best " .. (#findButtons({ "equip best" }, nil) > 0 and "found" or "NOT found") .. ", gun: " .. (tool and tool.Name or "none"))
 end)
 if not ok then setS("error: " .. tostring(e)) end
 end)
 end)
-addAction(gamesP, "Snipe Nearest Animal Now", function() task.spawn(function() local ok, e = pcall(snipeCycle) if not ok then setS("error: " .. tostring(e)) end end) end)
+addAction(gamesP, "Snipe Nearest Animal Now", function() task.spawn(function() local ok, e = pcall(snipeStep) if not ok then setS("error: " .. tostring(e)) end end) end)
+addAction(gamesP, "Place Catches In Pen Now (Equip Best)", function() task.spawn(function() local ok, e = pcall(placeCatch) if not ok then setS("error: " .. tostring(e)) end end) end)
 addAction(gamesP, "Buy Everything Now", function() task.spawn(function() local was = S.buy S.buy = true local ok, e = pcall(buyCycle) S.buy = was if not ok then setS("error: " .. tostring(e)) end end) end)
-addAction(gamesP, "Equip Best Now", function() task.spawn(function() local ok, e = pcall(equipCycle) if not ok then setS("error: " .. tostring(e)) end end) end)
-addLabel(gamesP, "Codes seen on guide sites in December 2026 (they may have expired): R4NG3, WINTERISCOMING. Redeem them in the shop menu, at the bottom.")
+addLabel(gamesP, "Codes seen on guide sites in December 2026 (they may have expired): R4NG3 (2x training), WINTERISCOMING. Redeem them in the shop menu, at the bottom.")
 task.spawn(function()
 while not unloaded do
 task.wait(1)
