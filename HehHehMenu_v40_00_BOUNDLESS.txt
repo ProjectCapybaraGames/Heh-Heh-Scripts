@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.20", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.22", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -21923,10 +21923,10 @@ snipe = false, train = false, buy = false, equip = false, running = false,
 t = { buy = 0, equip = 0 },
 busy = false, shotDelay = 0.35, trainDelay = 0.3, buyEvery = 3, buyMax = 12, equipEvery = 15,
 catchGoal = 5, trainGoal = 60, hatchWait = 4, placeAfter = true,
-hidden = true, gun = "Auto", fire = "Both", move = "Walk, teleport if stuck",
+hidden = true, gun = "Auto", fire = "Both", move = "Walk only",
 shots = 0, trained = 0, bought = 0, equipped = 0, note = "off",
 phase = "snipe", phaseN = 0, idleSince = nil, at = nil,
-lane = nil, dummy = nil, skip = setmetatable({}, { __mode = "k" }),
+lane = nil, dummy = nil, circle = nil, skip = setmetatable({}, { __mode = "k" }),
 }
 local sStatus
 local function setS(t)
@@ -22049,8 +22049,12 @@ pos = par and posOf(par)
 prompt = d
 end
 elseif d:IsA("BasePart") then
-if has(d.Name, LANE_WORDS) and not has(d.Name, { "animal", "dummy", "range", "market", "marker", "shop" }) then pos = d.Position end
+if has(d.Name, LANE_WORDS) and not has(d.Name, { "animal", "dummy", "range", "market", "marker", "shop", "landmark", "bookmark", "checkmark", "board", "leader", "sky", "cloud", "island" }) then
+local sz = d.Size
+if math.max(sz.X, sz.Y, sz.Z) <= 80 then pos = d.Position end -- v40.21: ignore giant parts
 end
+end
+if pos and root and (pos.Y - root.Position.Y > 25 or root.Position.Y - pos.Y > 60) then pos = nil end -- v40.21: never pick a spot way up in the sky / far below
 if pos and ownerOf(d) ~= "other" then
 local dist = root and (pos - root.Position).Magnitude or 0
 if ownerOf(d) == "me" then dist = dist * 0.4 end
@@ -22177,7 +22181,11 @@ if root and (root.Position - pos).Magnitude <= stop then return true end
 end
 root = hrp()
 if root and (root.Position - pos).Magnitude <= stop + 4 then return true end
-if S.move == "Walk, teleport if stuck" then return tp() end
+if S.move == "Walk, teleport if stuck" then
+local r2 = hrp()
+if r2 and pos.Y - r2.Position.Y > 20 then return false end -- v40.21: no teleporting up to a far higher spot
+return tp()
+end
 return false
 end
 local function pressPrompt(p)
@@ -22190,7 +22198,7 @@ end
 -- go to the firing line / the dummy (does nothing if already there)
 local function goLane()
 refreshSpots()
-local pos = S.lane or cache.lanePos
+local pos = S.lane -- v40.22: auto-searched firing spots caused random trips; use only a recorded one
 if not pos then S.at = "lane" return true end -- no mark found: shoot from where you stand
 local root = hrp()
 if not root then return false end
@@ -22201,17 +22209,72 @@ S.at = nil
 end
 if S.at ~= "lane" then
 S.at = "lane"
-if cache.lanePrompt and not S.lane then pressPrompt(cache.lanePrompt) task.wait(0.4) end
+
 end
 return true
 end
+-- v40.21: the game wants you STANDING ON the glowing circle next to the dummy, so find that circle
+local CIRCLE_WORDS = { "circle", "ring", "zone", "pad", "platform", "stand", "spot", "mat", "train", "aura", "glow", "target" }
+cache.circ = {}
+local function findCircle(dm)
+if S.circle then return S.circle, true end
+if not dm then return nil end
+local c = cache.circ[dm]
+if c and os.clock() - c.t < 30 then return c.pos end
+local dpos = posOf(dm)
+local best, bestScore
+if dpos then
+local okq, parts = pcall(function() return workspace:GetPartBoundsInRadius(dpos, 45) end)
+for _, p in ipairs(okq and parts or {}) do
+if not p:IsDescendantOf(dm) and ownerOf(p) ~= "other" and not PlayersSvc:GetPlayerFromCharacter(p.Parent) then
+local sz = p.Size
+local big, small = math.max(sz.X, sz.Y, sz.Z), math.min(sz.X, sz.Y, sz.Z)
+if big >= 5 and big <= 35 and small <= 3 and math.abs(p.Position.Y - dpos.Y) < 12 then
+local sc = 0
+if has(p.Name, CIRCLE_WORDS) and not has(p.Name, { "grass", "floor", "ground", "base", "stud", "wall", "fence", "tree" }) then sc += 5 end
+if p:FindFirstChildOfClass("TouchTransmitter") then sc += 3 end
+if p:FindFirstChildWhichIsA("Decal") or p:FindFirstChildWhichIsA("Texture") or p:FindFirstChildWhichIsA("SurfaceGui") or p:FindFirstChildWhichIsA("Beam") then sc += 2 end
+if p:IsA("Part") and p.Shape == Enum.PartType.Cylinder then sc += 2 end
+if not p.CanCollide then sc += 1 end
+if sc >= 4 then
+sc -= (p.Position - dpos).Magnitude * 0.05
+if not bestScore or sc > bestScore then best, bestScore = p, sc end
+end
+end
+end
+end
+end
+local pos = best and best.Position or nil
+cache.circ[dm] = { t = os.clock(), pos = pos }
+return pos
+end
 local function goDummy(d)
-local pos = S.dummy or (d and posOf(d))
-if not pos then S.at = "dummy" return true end
 local root = hrp()
 if not root then return false end
+local cpos, recorded = findCircle(d and d.Parent and d or nil)
+if cpos then
+local target = Vector3.new(cpos.X, root.Position.Y, cpos.Z)
+local flat = (Vector3.new(root.Position.X, 0, root.Position.Z) - Vector3.new(cpos.X, 0, cpos.Z)).Magnitude
+if flat > 3.5 then
+setS("walking onto the training circle")
+if not walkTo(target, 2.5) then return false end
+local h = hum()
+local t0 = os.clock()
+while h and os.clock() - t0 < 3 and not unloaded do
+local r = hrp()
+if not r then break end
+if (Vector3.new(r.Position.X, 0, r.Position.Z) - Vector3.new(cpos.X, 0, cpos.Z)).Magnitude < 1.5 then break end
+h:MoveTo(target)
+task.wait(0.1)
+end
+end
+S.at = "dummy"
+return true
+end
+local pos = S.dummy or (d and posOf(d))
+if not pos then S.at = "dummy" return true end
 if (root.Position - pos).Magnitude > 14 then
-setS("walking to the training dummy")
+setS("walking to the training dummy (no circle found: stand on it and tap Record Circle Spot)")
 if not walkTo(pos, 10) then return false end
 end
 S.at = "dummy"
@@ -22346,6 +22409,26 @@ local function snipeStep()
 refreshTargets()
 if not goLane() then setS("can't reach the firing line (stand on it and tap Record Firing Spot)") return "fail" end
 local a = pickAnimal()
+if not a then
+local rt = hrp()
+local nm, np
+if rt then
+local now = os.clock()
+for _, e in ipairs(sortedByDist(cache.animals)) do
+local u = S.skip[e.m]
+if (not u or u < now) and e.d < 500 then
+local p = posOf(e.m)
+if p and math.abs(p.Y - rt.Position.Y) < 30 then nm, np = e.m, p break end
+end
+end
+end
+if nm then
+setS("walking to " .. nm.Name .. " to get in Range")
+walkTo(Vector3.new(np.X, rt.Position.Y, np.Z), 25)
+S.at = nil
+a = pickAnimal()
+end
+end
 if not a then setS("sniping: waiting for an animal in Range") return "idle" end
 if shootAt(a) then
 S.shots += 1
@@ -22537,8 +22620,13 @@ addAction(gamesP, "Record Dummy Spot (stand next to your training dummy first)",
 local r = hrp()
 if r then S.dummy = r.Position setS("dummy spot saved for this server") end
 end)
+addAction(gamesP, "Record Circle Spot (stand in the middle of the glowing training circle first)", function()
+local r = hrp()
+if r then S.circle = r.Position setS("training circle spot saved for this server") end
+end)
 addAction(gamesP, "Forget recorded spots (use automatic search again)", function()
-S.lane, S.dummy = nil, nil
+S.lane, S.dummy, S.circle = nil, nil, nil
+cache.circ = {}
 cache.ts = -100
 setS("recorded spots cleared")
 end)
