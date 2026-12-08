@@ -4,13 +4,13 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.15", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.20", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
 }
 -- ============================================================
--- HEH HEH MENU BOUNDLESS PC-ONLY (version number = HH_UPDATE.version at the top) (now with Snipe For Animals) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- HEH HEH MENU BOUNDLESS PC-ONLY (version number = HH_UPDATE.version at the top) (now with Snipe For Animals and Bubble Gum Simulator) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -287,6 +287,8 @@ elseif pid == 1537690962 or (workspace:FindFirstChild("FlowerZones") and workspa
 GS.current = "BSS"
 elseif pid == 134649509355224 or game.GameId == 10776692342 then
 GS.current = "SFA"
+elseif pid == 2512643572 or pid == 85896571713843 or pid == 80630096603395 or string.find(string.lower(game.Name), "bubble gum simulator", 1, true) ~= nil then
+GS.current = "BGS"
 end
 end
 function GS.id(prefix, name)
@@ -345,7 +347,7 @@ GS.restored = n
 if MOB.toast and n > 0 then MOB.toast("Loaded " .. n .. " saved " .. tostring(GS.current) .. " settings", Color3.fromRGB(150, 220, 255)) end
 end
 function GS.clear()
-for _, k in ipairs({ "MM2", "BSS", "GAG", "SFA" }) do
+for _, k in ipairs({ "MM2", "BSS", "GAG", "SFA", "BGS" }) do
 GS.cache[k] = {}
 store.set("gs_" .. k, {})
 end
@@ -10399,39 +10401,68 @@ unbindAim()
 end)
 end
 addHeader(gamesP, "AUTO GET GUN")
-addLabel(gamesP, "When the sheriff's gun drops, teleports you to it, grabs it, and teleports you back. Won't run if you're the murderer or already have the Gun. If you die, it stops going for the gun (until you respawn and a new gun drops). Turn Ghost off first.")
+addLabel(gamesP, "When the sheriff's gun drops, teleports you to it, grabs it, and teleports you back. Won't run if you're the murderer or already have the Gun. If you die (or reset), it stops going for the gun until the next round, when you are alive again and a new gun drops. Turn Ghost off first.")
 do
 local on = false
 local gToken = 0
 local drops = {}
+local ignored = {} -- v40.20: guns that were lying around when you died (or dropped while you were dead): never gone for again
 local dConn
-local deadChar -- v36.43: the character that died: no more trips to the gun for it
+local blocked = false -- v40.20: you are dead (or reset): no trips to the gun until you are alive again in the next round
+local deadChar
+local seen = false
 local function track(d)
-if d.Name == "GunDrop" and d:IsA("BasePart") then drops[d] = true end
+if d.Name == "GunDrop" and d:IsA("BasePart") then
+if blocked then ignored[d] = true else drops[d] = true end
+end
+end
+local function startBlock(c)
+if blocked then return end
+blocked = true
+deadChar = c
+for d in pairs(drops) do ignored[d] = true end
+for _, d in ipairs(workspace:GetDescendants()) do
+if d.Name == "GunDrop" and d:IsA("BasePart") then ignored[d] = true end
+end
+drops = {}
 end
 addToggle(gamesP, "Auto Get Gun", function()
 gToken += 1
 local my = gToken
 on = true
-drops = {}
-deadChar = nil
+drops, ignored, blocked, deadChar, seen = {}, {}, false, nil, false
 for _, d in ipairs(workspace:GetDescendants()) do track(d) end
 if dConn then dConn:Disconnect() end
 dConn = workspace.DescendantAdded:Connect(track)
 task.spawn(function()
+local aliveSince
 while on and my == gToken and not unloaded do
 local c = player.Character
 local root = c and c:FindFirstChild("HumanoidRootPart")
 local hum = c and c:FindFirstChildOfClass("Humanoid")
+local alive = c ~= nil and root ~= nil and hum ~= nil and hum.Health > 0
+if not alive then
+aliveSince = nil
+if seen or c ~= nil then startBlock(c) end
+else
+seen = true
+if blocked and c ~= deadChar then
+aliveSince = aliveSince or os.clock()
+local anyLeft = false
+for d in pairs(ignored) do
+if d.Parent then anyLeft = true else ignored[d] = nil end
+end
+-- alive again in a new character = next round; old guns are never targets anyway, so a gun left lying around cannot hold this up for long
+if not anyLeft or os.clock() - aliveSince > 12 then blocked = false aliveSince = nil end
+end
+end
 local target
-if c and hum and hum.Health <= 0 and c ~= deadChar then -- v36.43: you died: quit trying to get the gun
-deadChar = c
-drops = {}
-end
+if not blocked then
 for d in pairs(drops) do
-if d.Parent then target = d break else drops[d] = nil end
+if d.Parent and not ignored[d] then target = d break else drops[d] = nil end
 end
-if target and c ~= deadChar and root and hum and hum.Health > 0 and not ghostChar
+end
+if target and not blocked and alive and not ghostChar
 and not hasTool(player, "Gun") and not hasTool(player, "Knife") then
 local origin = root.CFrame
 local t0 = os.clock()
@@ -10446,8 +10477,7 @@ end
 task.wait(0.05)
 end
 if (not hum.Parent) or hum.Health <= 0 or (not root.Parent) or player.Character ~= c then
-deadChar = c -- v36.43: died (or reset) on the way: give up on the gun
-drops = {}
+startBlock(c) -- v40.20: died (or reset) on the way: give up on the gun until the next round
 else
 root.AssemblyLinearVelocity = Vector3.zero
 root.CFrame = origin
@@ -10461,8 +10491,7 @@ end, function()
 on = false
 gToken += 1
 if dConn then dConn:Disconnect() dConn = nil end
-drops = {}
-deadChar = nil
+drops, ignored, blocked, deadChar, seen = {}, {}, false, nil, false
 end)
 end
 end
@@ -22222,7 +22251,8 @@ local old = cam.CameraType
 local fired = false
 withLock(function()
 cam.CameraType = Enum.CameraType.Scriptable
-if aimAt(model) then
+local okA, aimed = pcall(aimAt, model) -- v40.20: an aiming error no longer leaves the camera stuck on Scriptable
+if okA and aimed then
 task.wait(0.05)
 if tool and S.fire ~= "Mouse click only" then pcall(function() tool:Activate() end) fired = true end
 if mouse1click and S.fire ~= "Tool only" then pcall(mouse1click) fired = true end
@@ -22384,9 +22414,16 @@ S.running = false
 if not unloaded then S.at = nil end
 end)
 end
+local promptCache = { t = -100, list = {} }
 local function dummyPromptsAndSigns()
+if os.clock() - promptCache.t < 10 then return promptCache.list end -- v40.20: scan the whole map only every 10 s
+promptCache.t = os.clock()
 local out = {}
+promptCache.list = out
+local n = 0
 for _, d in ipairs(workspace:GetDescendants()) do
+n += 1
+if n % 4000 == 0 then task.wait() end
 if d:IsA("ProximityPrompt") and d.Enabled then
 local txt = d.ActionText .. " " .. d.ObjectText
 if has(txt, { "buy", "purchase", "upgrade" }) and not has(txt, BAD_BUY) and ownerOf(d) ~= "other" then table.insert(out, d) end
@@ -22539,8 +22576,554 @@ end
 end)()
 task.wait()
 ;(function()
+local okH, errH = pcall(function()
+local PlayersSvc = game:GetService("Players")
+local PathSvc = game:GetService("PathfindingService")
+local GS = MOB.GS
+GS.key = "BGS"
+addGameBanner(gamesP, "BUBBLE GUM SIMULATOR", true)
+local function inBGS()
+local pid = game.PlaceId
+return pid == 2512643572 or pid == 85896571713843 or pid == 80630096603395
+or string.find(string.lower(game.Name), "bubble gum simulator", 1, true) ~= nil
+end
+addLabel(gamesP, inBGS()
+and "Detected: Bubble Gum Simulator (works for the original and INFINITY). The loop is: blow a bubble until your bag is full, walk into the Sell Area to turn it into coins, buy better Gum / Flavors, and hatch eggs for pets. Auto Blow holds the mouse button, Auto Sell walks to the Sell Area when the bag is full and walks back, Auto Hatch walks to an egg and hatches it, Auto Buy / Auto Claim / Auto Equip Best press the matching menu buttons (never Robux ones, never Sell on pets). Menu and world names are found by searching the game, so use Scan Game to see what was found. Use at your own risk."
+or "This does not look like Bubble Gum Simulator, so these tools won't do anything here.")
+local H = {
+blow = false, sell = false, hatch = false, buy = false, claim = false, equip = false, stay = false, running = false,
+t = { buy = 0, claim = 0, equip = 0 },
+busy = false, held = false, heldAt = 0,
+sellWait = 2, sellEvery = 25, hatchN = 10, hatchDelay = 1.5, hatchEvery = 60,
+buyEvery = 4, buyMax = 10, claimEvery = 30, equipEvery = 20,
+hidden = true, egg = "Nearest", move = "Walk, teleport if stuck",
+home = nil, sellSpot = nil, lastSell = 0, lastHatch = -1000,
+blows = 0, sells = 0, hatches = 0, bought = 0, claimed = 0, equipped = 0, note = "off",
+}
+local hStatus
+local function setH(t)
+if t then H.note = t end
+if hStatus and hStatus.Parent then
+hStatus.Text = "Bubble Gum Simulator: " .. H.note .. "  |  sold " .. H.sells .. "x  hatched " .. H.hatches .. "  bought " .. H.bought .. "  claimed " .. H.claimed .. "  equip-best " .. H.equipped
+end
+end
+local function lname(x) return string.lower(tostring(x)) end
+local function has(s, words)
+s = lname(s)
+for _, w in ipairs(words) do
+if string.find(s, w, 1, true) then return true end
+end
+return false
+end
+local function hrp()
+local ch = player.Character
+local h = ch and ch:FindFirstChildOfClass("Humanoid")
+if not h or h.Health <= 0 then return nil end
+return ch:FindFirstChild("HumanoidRootPart")
+end
+local function hum()
+local ch = player.Character
+return ch and ch:FindFirstChildOfClass("Humanoid")
+end
+local function posOf(inst)
+if inst:IsA("BasePart") then return inst.Position end
+local ok, cf = pcall(function() return inst:GetPivot() end)
+if ok and cf then return cf.Position end
+return nil
+end
+local function anyPart(m)
+return m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
+end
+-- ===== walking (same idea as the Snipe For Animals bot) =====
+local function walkTo(pos, stop)
+stop = stop or 6
+local root, h = hrp(), hum()
+if not root or not h then return false end
+if (root.Position - pos).Magnitude <= stop then return true end
+local function tp()
+local r = hrp()
+if r then r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0)) task.wait(0.3) end
+return r ~= nil
+end
+if H.move == "Teleport" then return tp() end
+local deadline = os.clock() + 25
+local path = PathSvc:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+local okp = pcall(function() path:ComputeAsync(root.Position, pos) end)
+local wps
+if okp and path.Status == Enum.PathStatus.Success then
+wps = path:GetWaypoints()
+else
+wps = { { Position = pos, Action = Enum.PathWaypointAction.Walk } }
+end
+for _, wp in ipairs(wps) do
+if unloaded or os.clock() > deadline then break end
+if wp.Action == Enum.PathWaypointAction.Jump then h.Jump = true end
+h:MoveTo(wp.Position)
+local t0 = os.clock()
+while os.clock() < deadline and not unloaded do
+root = hrp()
+if not root then return false end
+local flat = Vector3.new(root.Position.X - wp.Position.X, 0, root.Position.Z - wp.Position.Z)
+if flat.Magnitude < 3 then break end
+if os.clock() - t0 > 3 then h.Jump = true break end
+task.wait(0.1)
+end
+root = hrp()
+if root and (root.Position - pos).Magnitude <= stop then return true end
+end
+root = hrp()
+if root and (root.Position - pos).Magnitude <= stop + 4 then return true end
+if H.move == "Walk, teleport if stuck" then return tp() end
+return false
+end
+local function pressPrompt(p)
+if p and p.Parent and fireproximityprompt then
+pcall(fireproximityprompt, p)
+return true
+end
+return false
+end
+-- ===== menu buttons =====
+local BAD_BUY = { "r$", "robux", "\u{E002}", "gamepass", "game pass", "vip", "premium", "gift", "donate" }
+local function visibleChain(b)
+local a = b
+while a and a ~= game do
+if a:IsA("GuiObject") and not a.Visible then return false end
+if a:IsA("ScreenGui") and not a.Enabled then return false end
+a = a.Parent
+end
+return true
+end
+local function buttonText(b)
+local s = b:IsA("TextButton") and b.Text or ""
+for _, d in ipairs(b:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then s = s .. " " .. d.Text end
+end
+return s
+end
+local function findButtons(words, mustNot, visibleOnly)
+local out = {}
+local pg = player:FindFirstChild("PlayerGui")
+if not pg then return out end
+local n = 0
+for _, b in ipairs(pg:GetDescendants()) do
+n += 1
+if n % 3000 == 0 then task.wait() end
+if b:IsA("GuiButton") and b.Interactable ~= false then
+local txt = buttonText(b)
+if has(txt, words) and not (mustNot and has(txt, mustNot)) and not has(txt, BAD_BUY) then
+local anc = b.Parent
+local skip = false
+local d = 0
+while anc and anc ~= pg and d < 4 do
+if has(anc.Name, { "robux", "gamepass", "products", "premium" }) then skip = true break end
+anc = anc.Parent
+d += 1
+end
+if not skip and ((H.hidden and not visibleOnly) or visibleChain(b)) then table.insert(out, b) end
+end
+end
+end
+return out
+end
+local function press(b)
+local did = false
+if getconnections then
+for _, sig in ipairs({ b.Activated, b.MouseButton1Click }) do
+local ok, conns = pcall(getconnections, sig)
+if ok and conns then
+for _, c in ipairs(conns) do
+if pcall(function() c:Fire() end) then did = true end
+end
+end
+end
+end
+if not did and firesignal then
+did = pcall(firesignal, b.MouseButton1Click) or pcall(firesignal, b.Activated)
+end
+return did
+end
+-- ===== the bag ("1.2K / 5K" style labels near bubble / gum / bag / storage names) =====
+local SUF = { K = 1e3, M = 1e6, B = 1e9, T = 1e12, Qa = 1e15, Qi = 1e18, Sx = 1e21, Sp = 1e24, Oc = 1e27, No = 1e30, Dc = 1e33 }
+local function parseNum(s)
+s = string.gsub(s, ",", "")
+local num, suf = string.match(s, "^%s*([%d%.]+)%s*(%a*)%s*$")
+if not num then return nil end
+local v = tonumber(num)
+if not v then return nil end
+if suf ~= "" then
+local m = SUF[suf] or SUF[string.upper(string.sub(suf, 1, 1)) .. string.lower(string.sub(suf, 2))]
+if not m then return nil end
+v = v * m
+end
+return v
+end
+local bagCache = { t = -10, v = nil }
+local function bagState()
+if os.clock() - bagCache.t < 1 then return bagCache.v end
+bagCache.t = os.clock()
+bagCache.v = nil
+local pg = player:FindFirstChild("PlayerGui")
+if not pg then return nil end
+local n = 0
+for _, d in ipairs(pg:GetDescendants()) do
+n += 1
+if n % 3000 == 0 then task.wait() end
+if d:IsA("TextLabel") and string.find(d.Text, "/", 1, true) then
+local txt = string.gsub(d.Text, "<[^>]+>", "")
+local a, b = string.match(txt, "^%s*([%d%.,]+%s*%a*)%s*/%s*([%d%.,]+%s*%a*)%s*$")
+if a and b then
+local ctx = d.Name .. " " .. (d.Parent and d.Parent.Name or "") .. " " .. ((d.Parent and d.Parent.Parent) and d.Parent.Parent.Name or "")
+if has(ctx, { "bubble", "gum", "bag", "storage", "capacity" }) and visibleChain(d) then
+local cur, mx = parseNum(a), parseNum(b)
+if cur and mx and mx > 0 then
+bagCache.v = { cur = cur, max = mx }
+break
+end
+end
+end
+end
+end
+return bagCache.v
+end
+-- ===== finding the Sell Area and the eggs =====
+local cache = { ts = -100, sell = nil, te = -100, eggs = {}, names = {} }
+local function refreshSell(force)
+if not force and os.clock() - cache.ts < 20 then return end
+cache.ts = os.clock()
+local root = hrp()
+local best, bd
+local n = 0
+for _, d in ipairs(workspace:GetDescendants()) do
+n += 1
+if n % 4000 == 0 then task.wait() end
+if d:IsA("BasePart") and has(d.Name, { "sell" }) and not has(d.Name, { "shop", "store", "pet", "sign" }) then
+local dist = root and (d.Position - root.Position).Magnitude or 0
+if not bd or dist < bd then best, bd = d.Position, dist end
+end
+end
+cache.sell = best
+end
+local function refreshEggs(force)
+if not force and os.clock() - cache.te < 10 then return end
+cache.te = os.clock()
+local eggs, names = {}, {}
+local n = 0
+for _, m in ipairs(workspace:GetDescendants()) do
+n += 1
+if n % 4000 == 0 then task.wait() end
+if m:IsA("Model") and has(m.Name, { "egg" }) and not has(m.Name, { "pet", "inventory", "preview" }) and not PlayersSvc:GetPlayerFromCharacter(m) and anyPart(m) then
+table.insert(eggs, m)
+if not table.find(names, m.Name) and #names < 30 then table.insert(names, m.Name) end
+end
+end
+cache.eggs, cache.names = eggs, names
+end
+local function pickEgg()
+refreshEggs()
+local root = hrp()
+if not root then return nil end
+local best, bd
+for _, m in ipairs(cache.eggs) do
+if m.Parent and (H.egg == "Nearest" or m.Name == H.egg) then
+local p = posOf(m)
+if p then
+local d = (p - root.Position).Magnitude
+if not bd or d < bd then best, bd = m, d end
+end
+end
+end
+return best
+end
+-- ===== blowing (hold the left mouse button) =====
+local function blowOff()
+if H.held and mouse1release then pcall(mouse1release) end
+H.held = false
+end
+local function blowTick()
+if mouse1press then
+if not H.held or os.clock() - H.heldAt > 4 then
+if H.held and mouse1release then pcall(mouse1release) task.wait(0.03) end
+pcall(mouse1press)
+H.held = true
+H.heldAt = os.clock()
+end
+elseif mouse1click then
+pcall(mouse1click)
+else
+setH("this executor can't click (no mouse1press / mouse1click)")
+return
+end
+H.blows += 1
+end
+-- ===== trips =====
+local function sellTrip()
+blowOff()
+refreshSell()
+local spot = H.sellSpot or cache.sell
+if not spot then
+setH("Sell Area not found (stand in it and tap Record Sell Spot)")
+H.lastSell = os.clock()
+return
+end
+local root = hrp()
+if not root then return end
+if not H.home and not H.stay then H.home = root.Position end
+setH("walking to the Sell Area")
+if walkTo(spot, 3) then
+task.wait(H.sellWait)
+H.sells += 1
+setH("sold")
+end
+H.lastSell = os.clock()
+if not H.stay and H.home then
+setH("walking back")
+walkTo(H.home, 6)
+end
+end
+local function hatchOnce(egg)
+local did = false
+for _, d in ipairs(egg:GetDescendants()) do
+if d:IsA("ProximityPrompt") and d.Enabled then did = pressPrompt(d) break end
+end
+if not did then
+for _, b in ipairs(findButtons({ "hatch" }, { "auto", "robux" }, true)) do
+if press(b) then did = true break end
+end
+end
+if not did and keypress and keyrelease then
+pcall(keypress, 0x45)
+task.wait(0.05)
+pcall(keyrelease, 0x45)
+did = true
+end
+return did
+end
+local function hatchTrip()
+local egg = pickEgg()
+if not egg then
+setH("no egg found (Scan Game)")
+H.lastHatch = os.clock()
+return
+end
+blowOff()
+local root = hrp()
+if not root then return end
+if H.blow and not H.home and not H.stay then H.home = root.Position end
+local pos = posOf(egg)
+setH("walking to " .. egg.Name)
+if pos and not walkTo(pos, 8) then setH("can't reach " .. egg.Name) H.lastHatch = os.clock() return end
+local n = 0
+while n < H.hatchN and H.hatch and not unloaded do
+if hatchOnce(egg) then H.hatches += 1 setH("hatching " .. egg.Name) end
+n += 1
+task.wait(H.hatchDelay)
+end
+H.lastHatch = os.clock()
+if H.blow and not H.stay and H.home then
+setH("walking back")
+walkTo(H.home, 6)
+end
+end
+local function farmStep()
+if H.sell then
+if H.stay then
+local spot = H.sellSpot or cache.sell
+local root = hrp()
+if not spot then refreshSell() spot = cache.sell end
+if spot and root and (root.Position - spot).Magnitude > 8 then
+blowOff()
+setH("walking to the Sell Area to blow there")
+walkTo(spot, 3)
+end
+else
+local bag = bagState()
+local full = bag and bag.cur >= bag.max * 0.97
+if full or (not bag and os.clock() - H.lastSell > H.sellEvery) then
+sellTrip()
+return 0.3
+end
+end
+end
+if H.hatch and (not H.blow or os.clock() - H.lastHatch > H.hatchEvery) then
+hatchTrip()
+return 0.3
+end
+if H.blow then
+blowTick()
+local bag = bagState()
+setH(bag and ("blowing " .. math.floor(bag.cur / bag.max * 100) .. "% full") or "blowing")
+return 0.15
+end
+return 0.5
+end
+local function ensureFarm()
+if H.running then return end
+H.running = true
+task.spawn(function()
+while (H.blow or H.hatch or (H.sell and H.stay)) and not unloaded do
+local ok, res = pcall(farmStep)
+if not ok then setH("error: " .. tostring(res)) task.wait(2) res = 1 end
+task.wait(type(res) == "number" and res or 0.3)
+end
+blowOff()
+H.running = false
+end)
+end
+local function loop(flag, wait_, fn)
+H.t[flag] += 1
+local my = H.t[flag]
+task.spawn(function()
+while H[flag] and my == H.t[flag] and not unloaded do
+local ok, err = pcall(fn)
+if not ok then setH("error in " .. flag .. ": " .. tostring(err)) task.wait(2) end
+task.wait(wait_())
+end
+end)
+end
+local function buyCycle()
+local n = 0
+for _, b in ipairs(findButtons({ "buy", "purchase", "upgrade" }, { "equip", "egg", "hatch", "sell" })) do
+if not H.buy or unloaded or n >= H.buyMax then break end
+if b.Parent and press(b) then H.bought += 1 n += 1 end
+task.wait(0.08)
+end
+setH(n > 0 and ("buying (" .. n .. " presses)") or "buying: nothing to press yet (open the Gum / Flavor shop once)")
+end
+local function claimCycle()
+local n = 0
+for _, b in ipairs(findButtons({ "claim" }, { "all pets", "sell" })) do
+if not H.claim or unloaded then break end
+if b.Parent and press(b) then H.claimed += 1 n += 1 end
+task.wait(0.1)
+end
+if n > 0 then setH("claimed " .. n .. " reward(s)") end
+end
+local function equipBest()
+local n = 0
+for _, b in ipairs(findButtons({ "equip best" }, nil)) do
+if b.Parent and press(b) then H.equipped += 1 n += 1 end
+task.wait(0.1)
+end
+return n
+end
+-- ===== menu =====
+local tBl, tSe, tHa, tBu, tCl, tEq
+local master = addToggle(gamesP, "AUTO FARM EVERYTHING (blow, sell, hatch, buy, claim, equip best)", function()
+for _, t in ipairs({ tBl, tSe, tHa, tBu, tCl, tEq }) do if t then pcall(t.set, true) end end
+end, function()
+for _, t in ipairs({ tBl, tSe, tHa, tBu, tCl, tEq }) do if t then pcall(t.set, false) end end
+setH("off")
+end)
+hStatus = addLabel(gamesP, "Bubble Gum Simulator: off")
+tBl = addToggle(gamesP, "Auto Blow (holds the mouse button to blow your bubble)", function()
+H.blow = true
+local r = hrp()
+if r and not H.home then H.home = r.Position end
+setH("blowing")
+ensureFarm()
+end, function() H.blow = false blowOff() end)
+tSe = addToggle(gamesP, "Auto Sell (walks to the Sell Area when your bag is full, then back)", function()
+H.sell = true
+H.lastSell = os.clock()
+setH("auto sell on")
+ensureFarm()
+end, function() H.sell = false end)
+tHa = addToggle(gamesP, "Auto Hatch (walks to an egg and hatches it)", function()
+H.hatch = true
+H.lastHatch = -1000
+setH("hatching")
+ensureFarm()
+end, function() H.hatch = false end)
+tBu = addToggle(gamesP, "Auto Buy (Gum / Flavor / upgrade buttons, never Robux)", function()
+H.buy = true
+setH("buying")
+loop("buy", function() return H.buyEvery end, buyCycle)
+end, function() H.buy = false H.t.buy += 1 end)
+tCl = addToggle(gamesP, "Auto Claim (Claim buttons: playtime, daily, event rewards)", function()
+H.claim = true
+loop("claim", function() return H.claimEvery end, claimCycle)
+end, function() H.claim = false H.t.claim += 1 end)
+tEq = addToggle(gamesP, "Auto Equip Best (keeps your best pets equipped)", function()
+H.equip = true
+loop("equip", function() return H.equipEvery end, function() local n = equipBest() setH(n > 0 and "equipped best pets" or "equip best: button not found") end)
+end, function() H.equip = false H.t.equip += 1 end)
+addToggle(gamesP, "Blow standing IN the Sell Area (no trips; needs Auto Sell on)", function()
+H.stay = true
+end, function() H.stay = false end)
+addStepper(gamesP, "Time standing in the Sell Area (seconds)", 1, 10, 1, 2, function(v) H.sellWait = v end)
+addStepper(gamesP, "Sell every (seconds) when the bag size can't be read", 5, 300, 5, 25, function(v) H.sellEvery = v end)
+addStepper(gamesP, "Hatches per egg visit", 1, 100, 1, 10, function(v) H.hatchN = v end)
+addStepper(gamesP, "Time between hatches (seconds)", 1, 10, 1, 2, function(v) H.hatchDelay = v end)
+addStepper(gamesP, "Visit the egg every (seconds) while blowing", 10, 600, 10, 60, function(v) H.hatchEvery = v end)
+addStepper(gamesP, "Shop check every (seconds)", 1, 60, 1, 4, function(v) H.buyEvery = v end)
+addStepper(gamesP, "Max Buy presses per check", 1, 40, 1, 10, function(v) H.buyMax = v end)
+addToggle(gamesP, "Auto Buy also presses buttons in closed menus", function() H.hidden = true end, function() H.hidden = false end)
+local moveBtn
+moveBtn = addAction(gamesP, "Moving: " .. H.move .. " (tap to change)", function()
+local opts = { "Walk, teleport if stuck", "Walk only", "Teleport" }
+local i = table.find(opts, H.move) or 0
+H.move = opts[i % #opts + 1]
+moveBtn.Text = "Moving: " .. H.move .. " (tap to change)"
+moveBtn:SetAttribute("S", string.lower(moveBtn.Text))
+end)
+local eggBtn
+eggBtn = addAction(gamesP, "Egg: " .. H.egg .. " (tap to change)", function()
+refreshEggs(true)
+local names = { "Nearest" }
+for _, nme in ipairs(cache.names) do table.insert(names, nme) end
+local i = table.find(names, H.egg) or 0
+H.egg = names[i % #names + 1]
+eggBtn.Text = "Egg: " .. H.egg .. " (tap to change)"
+eggBtn:SetAttribute("S", string.lower(eggBtn.Text))
+end)
+addAction(gamesP, "Record Blow Spot (stand where you want to blow first)", function()
+local r = hrp()
+if r then H.home = r.Position setH("blow spot saved") end
+end)
+addAction(gamesP, "Record Sell Spot (stand inside the Sell Area first)", function()
+local r = hrp()
+if r then H.sellSpot = r.Position setH("sell spot saved") end
+end)
+addAction(gamesP, "Forget recorded spots", function()
+H.home, H.sellSpot = nil, nil
+cache.ts = -100
+setH("recorded spots cleared")
+end)
+addAction(gamesP, "Scan Game (shows what was found)", function()
+task.spawn(function()
+local ok, e = pcall(function()
+refreshSell(true)
+refreshEggs(true)
+local bag = bagState()
+local shown = {}
+for i = 1, math.min(#cache.names, 4) do table.insert(shown, cache.names[i]) end
+setH("bag " .. (bag and (math.floor(bag.cur) .. "/" .. math.floor(bag.max)) or "NOT readable (timer selling)") .. ", Sell Area " .. ((H.sellSpot or cache.sell) and "found" or "NOT found") .. ", " .. #cache.eggs .. " eggs (" .. (#shown > 0 and table.concat(shown, ", ") or "none") .. "), " .. #findButtons({ "buy", "purchase", "upgrade" }, { "equip", "egg", "hatch", "sell" }) .. " buy buttons, " .. #findButtons({ "claim" }, { "all pets", "sell" }) .. " claim buttons, equip best " .. (#findButtons({ "equip best" }, nil) > 0 and "found" or "NOT found") .. ", hold-click " .. (mouse1press and "yes" or "no") .. ", prompts " .. (fireproximityprompt and "yes" or "no"))
+end)
+if not ok then setH("error: " .. tostring(e)) end
+end)
+end)
+addAction(gamesP, "Sell Now (walk to the Sell Area and back)", function() task.spawn(function() local ok, e = pcall(sellTrip) if not ok then setH("error: " .. tostring(e)) end end) end)
+addAction(gamesP, "Hatch Now (walk to the egg and hatch)", function() task.spawn(function() local was = H.hatch H.hatch = true local ok, e = pcall(hatchTrip) H.hatch = was if not ok then setH("error: " .. tostring(e)) end end) end)
+addAction(gamesP, "Buy Everything Now", function() task.spawn(function() local was = H.buy H.buy = true local ok, e = pcall(buyCycle) H.buy = was if not ok then setH("error: " .. tostring(e)) end end) end)
+task.spawn(function()
+while not unloaded do
+task.wait(1)
+setH()
+end
+end)
+GS.key = nil -- end of the Bubble Gum Simulator section
+end)
+MOB.GS.key = nil
+if not okH then
+MOB.dev.warn("[HehHehMenu] Bubble Gum Simulator tools failed to load: " .. tostring(errH))
+pcall(function() addLabel(gamesP, "Bubble Gum Simulator tools hit an error while loading: " .. tostring(errH)) end)
+end
+end)()
+task.wait()
+;(function()
 pcall(function()
-local stopBtn = addAction(gamesP, "STOP ALL GAME BOTS (turns every Blox Fruits / Bee Swarm bot off)", function()
+local stopBtn = addAction(gamesP, "STOP ALL GAME BOTS (turns every Blox Fruits / Bee Swarm / Snipe For Animals / Bubble Gum bot off)", function()
 for i = (MOB.gt0 or 1), #activeToggles do
 local t = activeToggles[i]
 if t and t.on then pcall(t.set, false) end
@@ -22571,6 +23154,8 @@ elseif pid == 1537690962 or (workspace:FindFirstChild("FlowerZones") and workspa
 detected = "BEE SWARM"
 elseif pid == 134649509355224 or game.GameId == 10776692342 then
 detected = "SNIPE FOR ANIMALS"
+elseif pid == 2512643572 or pid == 85896571713843 or pid == 80630096603395 or string.find(string.lower(game.Name), "bubble gum simulator", 1, true) ~= nil then
+detected = "BUBBLE GUM SIMULATOR"
 elseif workspace:FindFirstChild("Enemies") and player:FindFirstChild("Data") then
 detected = "BLOX"
 end
