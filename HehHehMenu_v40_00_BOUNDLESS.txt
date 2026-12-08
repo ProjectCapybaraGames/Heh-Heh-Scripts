@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.26", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.27", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -22796,6 +22796,51 @@ B.scrollTo(pick)
 pcall(B.clickButton, pick)
 end
 end
+-- gun table in shop order (prices from public guides, the real shop prices are always read from the UI too; nil = not listed)
+B.GUNS = {
+{ name = "Sidekick", price = 0 }, { name = "Bandit Six", price = 0 },
+{ name = "Thumper", price = 2e3 }, { name = "Prairie Lever", price = 25e3 }, { name = "Talon", price = 300e3 },
+{ name = "Bushwhacker", price = nil }, { name = "Ridgeback", price = 20e6 }, { name = "Longhorn", price = 300e6 },
+{ name = "Riptide", price = 3e9 }, { name = "Glacier", price = 40e9 }, { name = "Stormcaller", price = 500e9 },
+{ name = "Venomfang", price = 6e12 }, { name = "Hexblade", price = 75e12 }, { name = "Overdrive", price = 750e12 },
+{ name = "Magma Core", price = 6e15 },
+}
+function B.gunKnown(label)
+local l = lname(label)
+for _, g in ipairs(B.GUNS) do
+if string.find(l, lname(g.name), 1, true) then return true end
+end
+return false
+end
+-- the next gun in the table after the best one you own (by tool name)
+function B.nextGun()
+local idx = 0
+for _, par in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
+if par then
+for _, t in ipairs(par:GetChildren()) do
+if t:IsA("Tool") then
+local tl = lname(t.Name)
+for i, g in ipairs(B.GUNS) do
+if i > idx and string.find(tl, lname(g.name), 1, true) then idx = i end
+end
+end
+end
+end
+end
+return B.GUNS[idx + 1]
+end
+-- is a gun trip worth it right now?
+function B.gunDue()
+if os.clock() - S.gunT < 15 then return false end
+local cash = B.cash()
+if cash == nil then return os.clock() - S.gunT > S.gunEvery end
+local need = S.gunFloor
+if not need or need <= 0 then
+local g = B.nextGun()
+need = g and g.price or 0
+end
+return cash >= need
+end
 function B.findGunShop()
 if S.gunShopAuto and os.clock() - S.gunShopT < 60 then return S.gunShopAuto end
 S.gunShopT = os.clock()
@@ -22836,11 +22881,14 @@ setS("walking to the gun shop")
 walkTo(Vector3.new(spos.X, r.Position.Y, spos.Z), 6)
 task.wait(0.8)
 local function list()
-local out = {}
+local all, known = {}, {}
 for _, e in ipairs(B.collect(spos, 70, true)) do
-if not string.find(e.label, ">", 1, true) then table.insert(out, e) end -- ">" = a dummy / capacity sign, not a gun
+if not string.find(e.label, ">", 1, true) then -- ">" = a dummy / capacity sign, not a gun
+table.insert(all, e)
+if B.gunKnown(e.label) then table.insert(known, e) end
 end
-return out
+end
+return #known > 0 and known or all
 end
 local items = list()
 local tries = 0
@@ -22873,9 +22921,12 @@ for _ = 1, 3 do
 if not S.buy or unloaded then break end
 local cash = B.cash()
 local best, floor
+local nxt = B.nextGun()
 for _, e in ipairs(list()) do
 if not floor or e.price < floor then floor = e.price end
-if (cash == nil or e.price <= cash) and (not best or e.price > best.price) then best = e end
+if cash == nil then
+if nxt and string.find(lname(e.label), lname(nxt.name), 1, true) then best = e end
+elseif e.price <= cash and (not best or e.price > best.price) then best = e end
 end
 if floor then S.gunFloor = floor end
 if not best then setS("gun shop: nothing affordable right now" .. (floor and (" (cheapest $" .. string.format("%g", floor) .. ")") or "")) break end
@@ -22978,26 +23029,36 @@ setS("no way to fire (change Gun / Fire method below)")
 return "fail"
 end
 local function huntStep()
-local both = S.snipe and S.train
-local phase = both and S.phase or (S.snipe and "snipe" or "train")
-if phase == "snipe" then
+-- v40.27: full cycle snipe -> come back and train -> shop (stop, buy signs + best gun) -> repeat
+local order = {}
+if S.snipe then table.insert(order, "snipe") end
+if S.train then table.insert(order, "train") end
+if S.buy then table.insert(order, "shop") end
+if #order == 0 then return 0.5 end
+if not table.find(order, S.phase) then S.phase, S.phaseN, S.at, S.idleSince = order[1], 0, nil, nil end
+local multi = #order > 1
+local function advance()
+local i = table.find(order, S.phase) or 1
+S.phase, S.phaseN, S.idleSince, S.at = order[i % #order + 1], 0, nil, nil
+end
+if S.phase == "snipe" then
 local r = snipeStep()
-if both then
 if r == "shot" then S.phaseN += 1 S.idleSince = nil
 elseif r == "idle" then S.idleSince = S.idleSince or os.clock() end
-if S.phaseN >= S.catchGoal or (S.idleSince and os.clock() - S.idleSince > 8) then
+if multi and (S.phaseN >= S.catchGoal or (S.idleSince and os.clock() - S.idleSince > 8)) then
 placeCatch()
-S.phase, S.phaseN, S.idleSince, S.at = "train", 0, nil, nil
-end
+advance()
 end
 return S.shotDelay
-end
+elseif S.phase == "train" then
 local r = trainStep()
 if r == "shot" then S.phaseN += 1 end
-if both and (S.phaseN >= S.trainGoal or r == "fail") then
-S.phase, S.phaseN, S.at = "snipe", 0, nil
-end
+if multi and (S.phaseN >= S.trainGoal or r == "fail") then advance() end
 return S.trainDelay
+end
+B.shopPhase()
+advance()
+return 0.3
 end
 local function ensureHunt()
 if S.running then return end
@@ -23029,7 +23090,7 @@ end
 end
 return out
 end
-local function buyCycle()
+function B.buySigns()
 local n = 0
 local cash = B.cash()
 local home = B.home()
@@ -23061,7 +23122,19 @@ if p.Parent and pressPrompt(p) then S.bought += 1 n += 1 end
 task.wait(0.1)
 end
 end
-if S.buy and os.clock() - S.gunT > S.gunEvery and (cash == nil or cash >= S.gunFloor) then B.gunTrip() end
+return n
+end
+function B.shopPhase()
+if not S.buy then return end
+local n = B.buySigns()
+if S.buy and B.gunDue() then B.gunTrip() end
+if n > 0 then setS("shop stop: bought " .. n .. " plot upgrade(s)") end
+end
+local function buyCycle()
+if S.running and (S.snipe or S.train) then return end -- the hunt loop makes its own shop stops (snipe -> train -> shop)
+local n = B.buySigns()
+if S.buy and B.gunDue() then B.gunTrip() end
+local cash = B.cash()
 if n > 0 then setS("bought " .. n .. " plot upgrade(s)") elseif os.clock() - S.gunT > 2 then setS("buying: nothing affordable yet" .. (cash and (" (cash " .. string.format("%g", cash) .. ")") or " (cash not detected)")) end
 end
 local function loop(flag, wait_, fn)
@@ -23096,7 +23169,7 @@ S.at = nil
 setS("training")
 ensureHunt()
 end, function() S.train = false end)
-tBu = addToggle(gamesP, "Auto Buy (walks to the Gun Shop for the best gun you can afford, buys the dummy / capacity signs on your plot; never Robux)", function()
+tBu = addToggle(gamesP, "Auto Buy (shop stop after each training round: buys plot dummy / capacity signs, walks to the Gun Shop for the best gun you can afford; never Robux)", function()
 S.buy = true
 setS("buying")
 loop("buy", function() return S.buyEvery end, buyCycle)
