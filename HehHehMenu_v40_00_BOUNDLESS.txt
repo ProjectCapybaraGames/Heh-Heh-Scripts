@@ -4,13 +4,13 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.10", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.15", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
 }
 -- ============================================================
--- HEH HEH MENU BOUNDLESS PC-ONLY (version number = HH_UPDATE.version at the top) (now with Grow a Garden) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
+-- HEH HEH MENU BOUNDLESS PC-ONLY (version number = HH_UPDATE.version at the top) (now with Snipe For Animals) (keyboard + mouse layout, hotkeys F6 / F7 / F8, RightShift shows or hides the menu; per-game saved settings). Waits for the game to finish loading first (Bee Swarm Simulator loads slowly).
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -285,8 +285,8 @@ if pid == 142823291 then
 GS.current = "MM2"
 elseif pid == 1537690962 or (workspace:FindFirstChild("FlowerZones") and workspace:FindFirstChild("Honeycombs")) then
 GS.current = "BSS"
-elseif pid == 126884695634066 or pid == 110131870934371 or (game:GetService("ReplicatedStorage"):FindFirstChild("GameEvents") and workspace:FindFirstChild("Farm")) then
-GS.current = "GAG"
+elseif pid == 134649509355224 or game.GameId == 10776692342 then
+GS.current = "SFA"
 end
 end
 function GS.id(prefix, name)
@@ -345,7 +345,7 @@ GS.restored = n
 if MOB.toast and n > 0 then MOB.toast("Loaded " .. n .. " saved " .. tostring(GS.current) .. " settings", Color3.fromRGB(150, 220, 255)) end
 end
 function GS.clear()
-for _, k in ipairs({ "MM2", "BSS", "GAG" }) do
+for _, k in ipairs({ "MM2", "BSS", "GAG", "SFA" }) do
 GS.cache[k] = {}
 store.set("gs_" .. k, {})
 end
@@ -21877,30 +21877,29 @@ task.wait()
 ;(function()
 local okG, errG = pcall(function()
 local RS = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+local PlayersSvc = game:GetService("Players")
 local GS = MOB.GS
-GS.key = "GAG"
-addGameBanner(gamesP, "GROW A GARDEN", true)
-local function events() return RS:FindFirstChild("GameEvents") end
-local function inGAG()
-return game.PlaceId == 126884695634066 or game.PlaceId == 110131870934371
-or (events() ~= nil and workspace:FindFirstChild("Farm") ~= nil)
+GS.key = "SFA"
+addGameBanner(gamesP, "SNIPE FOR ANIMALS", true)
+local function inSFA()
+return game.PlaceId == 134649509355224 or game.GameId == 10776692342
 end
-addLabel(gamesP, inGAG()
-and "Detected: Grow a Garden. Auto Harvest hops to every ripe plant on YOUR farm and picks it, Auto Sell hops to the seller when your crop count hits the limit and sells everything, Auto Buy buys the seeds in stock, Auto Plant plants the seeds you hold on your farmland. The remote and folder names (GameEvents.Plant_RE / Sell_Inventory / BuySeedStock, workspace.Farm) come from a public auto-farm script, so if an update renames them a feature may stop working. Use at your own risk."
-or "This does not look like Grow a Garden (no GameEvents / Farm), so these tools won't do anything here.")
-local G = {
-harvest = false, sell = false, buy = false, plant = false,
-t = { harvest = 0, sell = 0, buy = 0, plant = 0 },
-busy = false, sellAt = 30, buyEvery = 20, hDelay = 0.06, pDelay = 0.3,
-seed = "All in stock", plantSeed = "All owned",
-sellPos = Vector3.new(62, 4, -26),
-harvested = 0, sold = 0, planted = 0, bought = 0, note = "off",
+addLabel(gamesP, inSFA()
+and "Detected: Snipe For Animals (Marde Studios). Auto Snipe aims your gun at the nearest animal and fires, Auto Train shoots your training dummies to raise Range, Auto Buy presses the Buy buttons in the shop menus (never Robux ones), and Equip Best keeps your highest earners on the plot. The game's animal, dummy and shop names are found by searching the game, so if an update renames them a feature may stop working: use Scan Game to see what was found. Use at your own risk."
+or "This does not look like Snipe For Animals, so these tools won't do anything here.")
+local S = {
+snipe = false, train = false, buy = false, equip = false,
+t = { snipe = 0, train = 0, buy = 0, equip = 0 },
+busy = false, shotDelay = 0.35, trainDelay = 0.3, buyEvery = 3, buyMax = 12, equipEvery = 15,
+hidden = true, gun = "Auto", fire = "Both",
+shots = 0, trained = 0, bought = 0, equipped = 0, note = "off",
 }
-local gStatus
-local function setG(t)
-if t then G.note = t end
-if gStatus and gStatus.Parent then
-gStatus.Text = "Grow a Garden: " .. G.note .. "  |  picked " .. G.harvested .. "  sold " .. G.sold .. "x  planted " .. G.planted .. "  bought " .. G.bought
+local sStatus
+local function setS(t)
+if t then S.note = t end
+if sStatus and sStatus.Parent then
+sStatus.Text = "Snipe For Animals: " .. S.note .. "  |  shots " .. S.shots .. "  trained " .. S.trained .. "  bought " .. S.bought .. "  equip-best " .. S.equipped
 end
 end
 local function hrp()
@@ -21909,279 +21908,380 @@ local h = ch and ch:FindFirstChildOfClass("Humanoid")
 if not h or h.Health <= 0 then return nil end
 return ch:FindFirstChild("HumanoidRootPart")
 end
-local function myFarm()
-local farms = workspace:FindFirstChild("Farm")
-if not farms then return nil end
-for _, f in ipairs(farms:GetChildren()) do
-local imp = f:FindFirstChild("Important")
-local data = imp and imp:FindFirstChild("Data")
-local owner = data and data:FindFirstChild("Owner")
-if owner and owner.Value == player.Name then return f, imp end
+local function withLock(fn)
+local t0 = os.clock()
+while S.busy and os.clock() - t0 < 10 and not unloaded do task.wait(0.05) end
+S.busy = true
+local ok, err = pcall(fn)
+S.busy = false
+if not ok then error(err, 0) end
+end
+local function lname(x) return string.lower(tostring(x)) end
+local function has(s, words)
+s = lname(s)
+for _, w in ipairs(words) do
+if string.find(s, w, 1, true) then return true end
+end
+return false
+end
+-- ===== finding who owns what (plots / pens are usually tagged with the owner's name) =====
+local function ownerOf(inst)
+local a = inst
+local depth = 0
+while a and a ~= workspace and depth < 8 do
+if a.Name == player.Name or a:GetAttribute("Owner") == player.Name or a:GetAttribute("Owner") == player.UserId or a:GetAttribute("OwnerId") == player.UserId then return "me" end
+local ov = a:FindFirstChild("Owner")
+if ov and ov:IsA("ValueBase") then
+if ov.Value == player or ov.Value == player.Name or ov.Value == player.UserId then return "me" end
+if ov.Value ~= nil and ov.Value ~= "" then return "other" end
+end
+local at = a:GetAttribute("Owner")
+if at ~= nil and at ~= "" then return "other" end
+if PlayersSvc:FindFirstChild(a.Name) and a.Name ~= player.Name then return "other" end
+a = a.Parent
+depth += 1
 end
 return nil
 end
-local function withLock(fn)
-local t0 = os.clock()
-while G.busy and os.clock() - t0 < 15 and not unloaded do task.wait(0.1) end
-G.busy = true
-local ok, err = pcall(fn)
-G.busy = false
-if not ok then error(err, 0) end
+local ANIMAL_BAD = { "dummy", "training", "pen", "owned", "collected", "backpack", "shop" }
+local cache = { t = -100, animals = {}, dummies = {} }
+local function anyPart(m)
+return m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
 end
-local function toolsWith(childName)
-local out = {}
-for _, parent in ipairs({ player:FindFirstChild("Backpack"), player.Character }) do
-if parent then
-for _, t in ipairs(parent:GetChildren()) do
-if t:IsA("Tool") and t:FindFirstChild(childName) then table.insert(out, t) end
-end
-end
-end
-return out
-end
-local function ownedSeeds()
-local out = {}
-for _, t in ipairs(toolsWith("Plant_Name")) do
-local pn, num = t:FindFirstChild("Plant_Name"), t:FindFirstChild("Numbers")
-if pn and num then table.insert(out, { tool = t, name = tostring(pn.Value), num = num }) end
-end
-return out
-end
-local function seedStock()
-local out = {}
-local pg = player:FindFirstChild("PlayerGui")
-local shop = pg and pg:FindFirstChild("Seed_Shop")
-local anchor = shop and shop:FindFirstChild("Blueberry", true)
-local items = anchor and anchor.Parent
-if not items then return out end
-for _, it in ipairs(items:GetChildren()) do
-local mf = it:FindFirstChild("Main_Frame")
-local st = mf and mf:FindFirstChild("Stock_Text")
-if st then
-table.insert(out, { name = it.Name, stock = tonumber(string.match(st.Text, "%d+")) or 0, order = it.LayoutOrder })
-end
-end
-table.sort(out, function(a, b) return a.order < b.order end)
-return out
-end
--- HARVEST: every enabled ProximityPrompt under your farm's Plants_Physical is a ripe plant / fruit
-local function ripeList(imp)
-local out = {}
-local pp = imp:FindFirstChild("Plants_Physical")
-if not pp then return out end
-for _, d in ipairs(pp:GetDescendants()) do
-if d:IsA("ProximityPrompt") and d.Enabled then
-local pos
-local par = d.Parent
-local ok, cf = pcall(function() return par:GetPivot() end)
-if ok and cf then pos = cf.Position end
-table.insert(out, { p = d, pos = pos })
-end
-end
-return out
-end
-local function harvestCycle()
-local _, imp = myFarm()
-if not imp then setG("can't find your farm") return end
-local list = ripeList(imp)
-if #list == 0 then return end
-if not fireproximityprompt then setG("this executor has no fireproximityprompt") return end
-withLock(function()
-local root = hrp()
-if not root then return end
-local back = root.CFrame
+local function refreshTargets(force)
+if not force and os.clock() - cache.t < 3 then return end
+cache.t = os.clock()
+local an, du = {}, {}
 local n = 0
-for _, it in ipairs(list) do
-if not G.harvest or unloaded then break end
-root = hrp()
-if not root then break end
-if it.pos and (root.Position - it.pos).Magnitude > 10 then
-root.CFrame = CFrame.new(it.pos + Vector3.new(0, 3, 0))
-task.wait(0.04)
-end
-if it.p.Parent and it.p.Enabled then
-pcall(fireproximityprompt, it.p)
-G.harvested += 1
+for _, m in ipairs(workspace:GetDescendants()) do
 n += 1
+if n % 4000 == 0 then task.wait() end
+if m:IsA("Model") and not PlayersSvc:GetPlayerFromCharacter(m) then
+local nm = lname(m.Name)
+if string.find(nm, "dummy", 1, true) or string.find(nm, "training", 1, true) then
+if anyPart(m) and ownerOf(m) ~= "other" then table.insert(du, m) end
+else
+local isAnimal = m:FindFirstChildOfClass("Humanoid") ~= nil
+if not isAnimal then
+local p = m.Parent
+local d = 0
+while p and p ~= workspace and d < 4 do
+if string.find(lname(p.Name), "animal", 1, true) then isAnimal = true break end
+p = p.Parent
+d += 1
 end
-task.wait(G.hDelay)
-if n >= 40 then break end
 end
-root = hrp()
-if root then root.CFrame = back end
-end)
-setG("harvesting")
+if isAnimal and anyPart(m) and ownerOf(m) ~= "other" then
+local bad = false
+local p = m.Parent
+local d = 0
+while p and p ~= workspace and d < 3 do
+if lname(p.Name) == "pen" or has(p.Name, { "collected", "owned", "backpack", "shop", "inventory" }) then bad = true break end
+p = p.Parent
+d += 1
 end
--- SELL
-local function sellNow()
-withLock(function()
-local ev = events()
-local rem = ev and ev:FindFirstChild("Sell_Inventory")
-if not rem then setG("Sell_Inventory remote not found") return end
-local ls = player:FindFirstChild("leaderstats")
-local sh = ls and ls:FindFirstChild("Sheckles")
+if not bad then table.insert(an, m) end
+end
+end
+end
+end
+cache.animals, cache.dummies = an, du
+end
+local function nearest(list)
 local root = hrp()
-if not root then return end
-local back = root.CFrame
-local before = sh and sh.Value
-root.CFrame = CFrame.new(G.sellPos)
-task.wait(0.25)
-local t0 = os.clock()
-while os.clock() - t0 < 4 and not unloaded do
-pcall(function() rem:FireServer() end)
-task.wait(0.1)
-if sh and sh.Value ~= before then break end
-end
-G.sold += 1
-task.wait(0.1)
-local r2 = hrp()
-if r2 then r2.CFrame = back end
-end)
-setG("sold")
-end
--- BUY
-local function buyNow()
-local ev = events()
-local rem = ev and ev:FindFirstChild("BuySeedStock")
-if not rem then setG("BuySeedStock remote not found") return end
-for _, s in ipairs(seedStock()) do
-if unloaded then return end
-if s.stock > 0 and (G.seed == "All in stock" or G.seed == s.name) then
-for _ = 1, s.stock do
-pcall(function() rem:FireServer(s.name) end)
-G.bought += 1
-task.wait(0.05)
+if not root then return nil end
+local best, bd
+for _, m in ipairs(list) do
+if m.Parent then
+local ok, cf = pcall(function() return m:GetPivot() end)
+if ok and cf then
+local d = (cf.Position - root.Position).Magnitude
+local mine = ownerOf(m) == "me"
+if mine then d = d * 0.5 end -- your own dummies first
+if not bd or d < bd then best, bd = m, d end
 end
 end
 end
-setG("buying seeds")
+return best
 end
--- PLANT
-local function plantPoint(imp)
-local pl = imp:FindFirstChild("Plant_Locations")
-if not pl then return nil end
-local parts = {}
-for _, c in ipairs(pl:GetChildren()) do
-if c:IsA("BasePart") then table.insert(parts, c) end
-end
-if #parts == 0 then return nil end
-local b = parts[math.random(1, #parts)]
-local x1, x2 = math.ceil(b.Position.X - b.Size.X / 2), math.floor(b.Position.X + b.Size.X / 2)
-local z1, z2 = math.ceil(b.Position.Z - b.Size.Z / 2), math.floor(b.Position.Z + b.Size.Z / 2)
-if x2 < x1 or z2 < z1 then return nil end
-return Vector3.new(math.random(x1, x2), 0.13, math.random(z1, z2))
-end
-local function plantCycle()
-local _, imp = myFarm()
-if not imp then setG("can't find your farm") return end
-local ev = events()
-local rem = ev and ev:FindFirstChild("Plant_RE")
-if not rem then setG("Plant_RE remote not found") return end
-for _, s in ipairs(ownedSeeds()) do
-if not G.plant or unloaded then return end
-if G.plantSeed == "All owned" or G.plantSeed == s.name then
-local fails = 0
-while G.plant and not unloaded and s.tool.Parent and s.num.Parent and s.num.Value > 0 and fails < 5 do
+-- ===== the gun =====
+local GUNWORDS = { "gun", "rifle", "sniper", "scope", "blaster", "cannon", "sidekick", "core", "magma", "musket", "bolt" }
+local function gunTool()
 local ch = player.Character
 local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-if not hum then return end
-if s.tool.Parent ~= ch then
-pcall(function() hum:EquipTool(s.tool) end)
+if not hum or hum.Health <= 0 then return nil end
+local function pick(parent)
+if not parent then return nil end
+for _, t in ipairs(parent:GetChildren()) do
+if t:IsA("Tool") then
+if S.gun ~= "Auto" then
+if t.Name == S.gun then return t end
+elseif has(t.Name, GUNWORDS) then return t end
+end
+end
+return nil
+end
+local eq = pick(ch)
+if eq then return eq, hum end
+local bp = player:FindFirstChild("Backpack")
+local bt = pick(bp)
+if bt then
+pcall(function() hum:EquipTool(bt) end)
 task.wait(0.15)
+return bt, hum
 end
-local pt = plantPoint(imp)
-if not pt then break end
-local before = s.num.Value
-pcall(function() rem:FireServer(pt, s.name) end)
-task.wait(G.pDelay)
-if s.num.Parent and s.num.Value < before then
-G.planted += 1
-fails = 0
+return nil, hum
+end
+local function aimAt(model)
+local cam = workspace.CurrentCamera
+local ok, cf = pcall(function() return model:GetPivot() end)
+if not cam or not ok or not cf then return false end
+local pos = cam.CFrame.Position
+local target = cf.Position
+local base = CFrame.lookAt(pos, target)
+cam.CFrame = base
+local m = UIS:GetMouseLocation()
+local ray = cam:ViewportPointToRay(m.X, m.Y)
+local d = base:VectorToObjectSpace(ray.Direction.Unit)
+local f = Vector3.new(0, 0, -1)
+local axis = d:Cross(f)
+if axis.Magnitude > 1e-4 then
+cam.CFrame = base * CFrame.fromAxisAngle(axis.Unit, math.acos(math.clamp(d:Dot(f), -1, 1)))
+end
+return true
+end
+local function shootAt(model)
+local cam = workspace.CurrentCamera
+if not cam then return false end
+local tool = gunTool()
+local old = cam.CameraType
+local fired = false
+withLock(function()
+cam.CameraType = Enum.CameraType.Scriptable
+if aimAt(model) then
+task.wait(0.05)
+if tool and S.fire ~= "Mouse click only" then pcall(function() tool:Activate() end) fired = true end
+if mouse1click and S.fire ~= "Tool only" then pcall(mouse1click) fired = true end
+task.wait(0.05)
+end
+cam.CameraType = old == Enum.CameraType.Scriptable and Enum.CameraType.Custom or old
+end)
+return fired
+end
+-- ===== training dummies that use a prompt / click detector instead of the gun =====
+local function dummyPrompts()
+local out = {}
+for _, d in ipairs(workspace:GetDescendants()) do
+if d:IsA("ProximityPrompt") and d.Enabled then
+if has(d.ActionText .. " " .. d.ObjectText, { "train", "dummy" }) or has(d.Parent and d.Parent.Name or "", { "dummy" }) then
+if ownerOf(d) ~= "other" then table.insert(out, d) end
+end
+end
+end
+return out
+end
+-- ===== shop buttons =====
+local BAD_BUY = { "r$", "robux", "\u{E002}", "gamepass", "game pass", "vip", "premium", "gift", "donate" }
+local function visibleChain(b)
+local a = b
+while a and a ~= game do
+if a:IsA("GuiObject") and not a.Visible then return false end
+if a:IsA("ScreenGui") and not a.Enabled then return false end
+a = a.Parent
+end
+return true
+end
+local function buttonText(b)
+local s = b:IsA("TextButton") and b.Text or ""
+for _, d in ipairs(b:GetDescendants()) do
+if d:IsA("TextLabel") or d:IsA("TextButton") then s = s .. " " .. d.Text end
+end
+return s
+end
+local function findButtons(words, mustNot)
+local out = {}
+local pg = player:FindFirstChild("PlayerGui")
+if not pg then return out end
+local n = 0
+for _, b in ipairs(pg:GetDescendants()) do
+n += 1
+if n % 3000 == 0 then task.wait() end
+if b:IsA("GuiButton") and b.Interactable ~= false then
+local txt = buttonText(b)
+if has(txt, words) and not (mustNot and has(txt, mustNot)) and not has(txt, BAD_BUY) then
+local anc = b.Parent
+local skip = false
+local d = 0
+while anc and anc ~= pg and d < 4 do
+if has(anc.Name, { "robux", "gamepass", "products", "premium" }) then skip = true break end
+anc = anc.Parent
+d += 1
+end
+if not skip and (S.hidden or visibleChain(b)) then table.insert(out, b) end
+end
+end
+end
+return out
+end
+local function press(b)
+local did = false
+if getconnections then
+for _, sig in ipairs({ b.Activated, b.MouseButton1Click }) do
+local ok, conns = pcall(getconnections, sig)
+if ok and conns then
+for _, c in ipairs(conns) do
+if pcall(function() c:Fire() end) then did = true end
+end
+end
+end
+end
+if not did and firesignal then
+did = pcall(firesignal, b.MouseButton1Click) or pcall(firesignal, b.Activated)
+end
+return did
+end
+-- ===== the four jobs =====
+local function snipeCycle()
+refreshTargets()
+local a = nearest(cache.animals)
+if not a then setS("sniping: no animal in sight") return end
+if shootAt(a) then S.shots += 1 setS("sniping " .. a.Name) else setS("no way to fire (pick Gun / Fire method below)") end
+end
+local function trainCycle()
+refreshTargets()
+local d = nearest(cache.dummies)
+if d then
+if shootAt(d) then S.trained += 1 setS("training on " .. d.Name) else setS("no way to fire (pick Gun / Fire method below)") end
+return
+end
+local list = dummyPrompts()
+if #list > 0 and fireproximityprompt then
+local p = list[1]
+pcall(fireproximityprompt, p)
+S.trained += 1
+setS("training (prompt)")
 else
-fails += 1
-end
-setG("planting " .. s.name)
+setS("training: no dummy found (Scan Game)")
 end
 end
+local function buyCycle()
+local list = findButtons({ "buy", "purchase" }, { "equip" })
+local n = 0
+for _, b in ipairs(list) do
+if not S.buy or unloaded or n >= S.buyMax then break end
+if b.Parent and press(b) then S.bought += 1 n += 1 end
+task.wait(0.08)
 end
+setS(n > 0 and ("buying (" .. n .. " presses)") or "buying: no Buy buttons found (open the shop once / Scan Game)")
+end
+local function equipCycle()
+local list = findButtons({ "equip best" }, nil)
+local n = 0
+for _, b in ipairs(list) do
+if b.Parent and press(b) then S.equipped += 1 n += 1 end
+task.wait(0.1)
+end
+setS(n > 0 and "equipped best" or "equip best: button not found")
 end
 local function loop(flag, wait_, fn)
-G.t[flag] += 1
-local my = G.t[flag]
+S.t[flag] += 1
+local my = S.t[flag]
 task.spawn(function()
-while G[flag] and my == G.t[flag] and not unloaded do
+while S[flag] and my == S.t[flag] and not unloaded do
 local ok, err = pcall(fn)
-if not ok then setG("error in " .. flag .. ": " .. tostring(err)) task.wait(2) end
+if not ok then setS("error in " .. flag .. ": " .. tostring(err)) task.wait(2) end
 task.wait(wait_())
 end
 end)
 end
-local tH, tS, tB, tP
-local master = addToggle(gamesP, "AUTO FARM EVERYTHING (harvest + sell + buy + plant)", function()
-for _, t in ipairs({ tH, tS, tB, tP }) do if t then pcall(t.set, true) end end
+local tSn, tTr, tBu, tEq
+local master = addToggle(gamesP, "AUTO EVERYTHING (snipe + train + buy + equip best)", function()
+for _, t in ipairs({ tSn, tTr, tBu, tEq }) do if t then pcall(t.set, true) end end
 end, function()
-for _, t in ipairs({ tH, tS, tB, tP }) do if t then pcall(t.set, false) end end
-setG("off")
+for _, t in ipairs({ tSn, tTr, tBu, tEq }) do if t then pcall(t.set, false) end end
+setS("off")
 end)
-gStatus = addLabel(gamesP, "Grow a Garden: off")
-tH = addToggle(gamesP, "Auto Harvest (hops to ripe plants on your farm)", function()
-G.harvest = true
-setG("harvesting")
-loop("harvest", function() return 0.25 end, harvestCycle)
-end, function() G.harvest = false G.t.harvest += 1 end)
-tS = addToggle(gamesP, "Auto Sell (when crops reach the limit below)", function()
-G.sell = true
-loop("sell", function() return 1 end, function()
-if #toolsWith("Item_String") >= G.sellAt then sellNow() end
-end)
-end, function() G.sell = false G.t.sell += 1 end)
-tB = addToggle(gamesP, "Auto Buy Seeds (checks the shop every few seconds)", function()
-G.buy = true
-loop("buy", function() return G.buyEvery end, buyNow)
-end, function() G.buy = false G.t.buy += 1 end)
-tP = addToggle(gamesP, "Auto Plant (plants the seeds you hold)", function()
-G.plant = true
-loop("plant", function() return 2 end, plantCycle)
-end, function() G.plant = false G.t.plant += 1 end)
-addStepper(gamesP, "Sell when I hold this many crops", 1, 199, 5, 30, function(v) G.sellAt = v end)
-addStepper(gamesP, "Harvest delay per plant (ms)", 0, 500, 10, 60, function(v) G.hDelay = v / 1000 end)
-addStepper(gamesP, "Plant delay per seed (ms)", 100, 1000, 50, 300, function(v) G.pDelay = v / 1000 end)
-addStepper(gamesP, "Shop check every (seconds)", 5, 300, 5, 20, function(v) G.buyEvery = v end)
-local buyBtn
-buyBtn = addAction(gamesP, "Buy: " .. G.seed .. " (tap to change)", function()
-local names = { "All in stock" }
-for _, s in ipairs(seedStock()) do table.insert(names, s.name) end
-local i = table.find(names, G.seed) or 0
-G.seed = names[i % #names + 1]
-buyBtn.Text = "Buy: " .. G.seed .. " (tap to change)"
-buyBtn:SetAttribute("S", string.lower(buyBtn.Text))
-end)
-local plantBtn
-plantBtn = addAction(gamesP, "Plant: " .. G.plantSeed .. " (tap to change)", function()
-local names = { "All owned" }
-for _, s in ipairs(ownedSeeds()) do
-if not table.find(names, s.name) then table.insert(names, s.name) end
+sStatus = addLabel(gamesP, "Snipe For Animals: off")
+tSn = addToggle(gamesP, "Auto Snipe (aims at the nearest animal and fires)", function()
+S.snipe = true
+setS("sniping")
+loop("snipe", function() return S.shotDelay end, snipeCycle)
+end, function() S.snipe = false S.t.snipe += 1 end)
+tTr = addToggle(gamesP, "Auto Train (shoots your training dummies for Range)", function()
+S.train = true
+setS("training")
+loop("train", function() return S.trainDelay end, trainCycle)
+end, function() S.train = false S.t.train += 1 end)
+tBu = addToggle(gamesP, "Auto Buy (presses Buy buttons in the shops, never Robux ones)", function()
+S.buy = true
+setS("buying")
+loop("buy", function() return S.buyEvery end, buyCycle)
+end, function() S.buy = false S.t.buy += 1 end)
+tEq = addToggle(gamesP, "Auto Equip Best (keeps your best animals on the plot)", function()
+S.equip = true
+loop("equip", function() return S.equipEvery end, equipCycle)
+end, function() S.equip = false S.t.equip += 1 end)
+addStepper(gamesP, "Time between shots (ms)", 100, 2000, 50, 350, function(v) S.shotDelay = v / 1000 end)
+addStepper(gamesP, "Time between training shots (ms)", 100, 2000, 50, 300, function(v) S.trainDelay = v / 1000 end)
+addStepper(gamesP, "Shop check every (seconds)", 1, 60, 1, 3, function(v) S.buyEvery = v end)
+addStepper(gamesP, "Max Buy presses per check", 1, 40, 1, 12, function(v) S.buyMax = v end)
+addStepper(gamesP, "Equip Best every (seconds)", 5, 120, 5, 15, function(v) S.equipEvery = v end)
+addToggle(gamesP, "Auto Buy also presses Buy buttons in closed menus", function() S.hidden = true end, function() S.hidden = false end)
+local gunBtn
+gunBtn = addAction(gamesP, "Gun: " .. S.gun .. " (tap to change)", function()
+local names = { "Auto" }
+for _, parent in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
+if parent then
+for _, t in ipairs(parent:GetChildren()) do
+if t:IsA("Tool") and not table.find(names, t.Name) then table.insert(names, t.Name) end
 end
-local i = table.find(names, G.plantSeed) or 0
-G.plantSeed = names[i % #names + 1]
-plantBtn.Text = "Plant: " .. G.plantSeed .. " (tap to change)"
-plantBtn:SetAttribute("S", string.lower(plantBtn.Text))
+end
+end
+local i = table.find(names, S.gun) or 0
+S.gun = names[i % #names + 1]
+gunBtn.Text = "Gun: " .. S.gun .. " (tap to change)"
+gunBtn:SetAttribute("S", string.lower(gunBtn.Text))
 end)
-addAction(gamesP, "Sell Everything Now", function() task.spawn(function() local ok, e = pcall(sellNow) if not ok then setG("error: " .. tostring(e)) end end) end)
-addAction(gamesP, "Harvest Everything Ripe Now", function() task.spawn(function() local was = G.harvest G.harvest = true local ok, e = pcall(harvestCycle) G.harvest = was if not ok then setG("error: " .. tostring(e)) end end) end)
-addAction(gamesP, "Buy Seeds Now", function() task.spawn(function() local ok, e = pcall(buyNow) if not ok then setG("error: " .. tostring(e)) end end) end)
+local fireBtn
+fireBtn = addAction(gamesP, "Fire method: " .. S.fire .. " (tap to change)", function()
+local opts = { "Both", "Tool only", "Mouse click only" }
+local i = table.find(opts, S.fire) or 0
+S.fire = opts[i % #opts + 1]
+fireBtn.Text = "Fire method: " .. S.fire .. " (tap to change)"
+fireBtn:SetAttribute("S", string.lower(fireBtn.Text))
+end)
+addAction(gamesP, "Scan Game (shows what animals, dummies, buttons and remotes were found)", function()
+task.spawn(function()
+local ok, e = pcall(function()
+refreshTargets(true)
+local tool = gunTool()
+local rem = {}
+for _, d in ipairs(RS:GetDescendants()) do
+if (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) and has(d.Name, { "snipe", "shoot", "fire", "train", "buy", "purchase", "equip" }) then
+if #rem < 8 then table.insert(rem, d.Name) end
+end
+end
+setS("found " .. #cache.animals .. " animals, " .. #cache.dummies .. " dummies, " .. #findButtons({ "buy", "purchase" }, { "equip" }) .. " buy buttons, gun: " .. (tool and tool.Name or "none") .. ", remotes: " .. (#rem > 0 and table.concat(rem, ", ") or "none matched"))
+end)
+if not ok then setS("error: " .. tostring(e)) end
+end)
+end)
+addAction(gamesP, "Snipe Nearest Animal Now", function() task.spawn(function() local ok, e = pcall(snipeCycle) if not ok then setS("error: " .. tostring(e)) end end) end)
+addAction(gamesP, "Buy Everything Now", function() task.spawn(function() local was = S.buy S.buy = true local ok, e = pcall(buyCycle) S.buy = was if not ok then setS("error: " .. tostring(e)) end end) end)
+addAction(gamesP, "Equip Best Now", function() task.spawn(function() local ok, e = pcall(equipCycle) if not ok then setS("error: " .. tostring(e)) end end) end)
+addLabel(gamesP, "Codes seen on guide sites in December 2026 (they may have expired): R4NG3, WINTERISCOMING. Redeem them in the shop menu, at the bottom.")
 task.spawn(function()
 while not unloaded do
 task.wait(1)
-setG()
+setS()
 end
 end)
-GS.key = nil -- end of the Grow a Garden section
+GS.key = nil -- end of the Snipe For Animals section
 end)
 MOB.GS.key = nil
 if not okG then
-MOB.dev.warn("[HehHehMenu] Grow a Garden tools failed to load: " .. tostring(errG))
-pcall(function() addLabel(gamesP, "Grow a Garden tools hit an error while loading: " .. tostring(errG)) end)
+MOB.dev.warn("[HehHehMenu] Snipe For Animals tools failed to load: " .. tostring(errG))
+pcall(function() addLabel(gamesP, "Snipe For Animals tools hit an error while loading: " .. tostring(errG)) end)
 end
 end)()
 task.wait()
@@ -22216,8 +22316,8 @@ if pid == 142823291 then
 detected = "MURDER"
 elseif pid == 1537690962 or (workspace:FindFirstChild("FlowerZones") and workspace:FindFirstChild("Honeycombs")) then
 detected = "BEE SWARM"
-elseif pid == 126884695634066 or pid == 110131870934371 or (game:GetService("ReplicatedStorage"):FindFirstChild("GameEvents") and workspace:FindFirstChild("Farm")) then
-detected = "GROW A GARDEN"
+elseif pid == 134649509355224 or game.GameId == 10776692342 then
+detected = "SNIPE FOR ANIMALS"
 elseif workspace:FindFirstChild("Enemies") and player:FindFirstChild("Data") then
 detected = "BLOX"
 end
