@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.30", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.31", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -25564,28 +25564,372 @@ fov(4, 0.3)
 end
 if u then ghost(color, 0.3, 0.5) end
 end
-local function upgradeMove(key, fn, ult)
+-- ===== v40.31 EVERY MOVE HAS ITS OWN LOOK: 19 effect "motifs" x 3 variants, one different pair per move; every ult has its own cinematic =====
+local FX = {}
+local function gpos(r) return r.Position - V3(0, 2.9, 0) end
+local function mkOrb(c, size, life)
+local o = part(B, V3(1, 1, 1) * size, c, CF(0, -500, 0), 0.1, life)
+glow(o, c, size * 8, 2)
+local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+a0.Position, a1.Position = V3(0, size / 2, 0), V3(0, -size / 2, 0)
+a0.Parent, a1.Parent = o, o
+local tr = Instance.new("Trail")
+tr.Attachment0, tr.Attachment1, tr.Lifetime = a0, a1, 0.3
+tr.Color, tr.LightEmission, tr.Transparency, tr.FaceCamera = ColorSequence.new(c), 1, NumberSequence.new(0.1, 1), true
+tr.Parent = o
+return o
+end
+speedLines = function(color, dur, mode) -- radial / side (horizontal) / rain (falling) / diag
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if not pg then return end
+mode = mode or "radial"
+local g = Instance.new("ScreenGui")
+g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "HH_TSB_Speed", true, false, 52
+g.Parent = pg
+for k = 1, 18 do
+local f = Instance.new("Frame")
+f.AnchorPoint, f.BorderSizePixel, f.BackgroundColor3, f.BackgroundTransparency = Vector2.new(0.5, 0.5), 0, color, 0.35
+f.Parent = g
+local goal
+if mode == "radial" then
+local a = (k / 18) * math.pi * 2 + math.random() * 0.2
+f.Size, f.Rotation = UDim2.new(0, 3, 0.16, 0), math.deg(a) - 90
+f.Position = UDim2.fromScale(0.5 + math.cos(a) * 0.28, 0.5 + math.sin(a) * 0.28)
+goal = UDim2.fromScale(0.5 + math.cos(a) * 0.62, 0.5 + math.sin(a) * 0.62)
+elseif mode == "side" then
+local y = math.random()
+f.Size = UDim2.new(0.28, 0, 0, 2 + math.random() * 2)
+f.Position = UDim2.fromScale(1.2, y)
+goal = UDim2.fromScale(-0.2, y)
+else
+local x = math.random()
+f.Size = UDim2.new(0, 2 + math.random() * 2, 0.26, 0)
+f.Rotation = mode == "diag" and 28 or 0
+f.Position = UDim2.fromScale(mode == "diag" and x + 0.3 or x, -0.2)
+goal = UDim2.fromScale(mode == "diag" and x - 0.2 or x, 1.2)
+end
+TweenService:Create(f, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = goal, BackgroundTransparency = 1 }):Play()
+end
+Debris:AddItem(g, dur + 0.2)
+end
+local function vignette(color, dur) -- coloured screen edges
+local pg = player:FindFirstChildOfClass("PlayerGui")
+if not pg then return end
+local g = Instance.new("ScreenGui")
+g.Name, g.IgnoreGuiInset, g.ResetOnSpawn, g.DisplayOrder = "HH_TSB_Vig", true, false, 51
+g.Parent = pg
+local defs = { { UDim2.new(1, 0, 0.3, 0), UDim2.new(0, 0, 0, 0), 90 }, { UDim2.new(1, 0, 0.3, 0), UDim2.new(0, 0, 0.7, 0), 270 }, { UDim2.new(0.22, 0, 1, 0), UDim2.new(0, 0, 0, 0), 0 }, { UDim2.new(0.22, 0, 1, 0), UDim2.new(0.78, 0, 0, 0), 180 } }
+for _, d in ipairs(defs) do
+local f = Instance.new("Frame")
+f.Size, f.Position, f.BackgroundColor3, f.BorderSizePixel = d[1], d[2], color, 0
+local gr = Instance.new("UIGradient")
+gr.Transparency, gr.Rotation = NumberSequence.new(0.35, 1), d[3]
+gr.Parent = f
+f.Parent = g
+task.delay(dur, function() TweenService:Create(f, TweenInfo.new(0.6), { BackgroundTransparency = 1 }):Play() end)
+end
+Debris:AddItem(g, dur + 0.8)
+end
+FX.rune = function(r, c1, c2, v)
+local n, size, dir = ({ 4, 6, 8 })[v], ({ 12, 16, 22 })[v], v == 2 and -1 or 1
+local base = gpos(r)
+local disc = part(CY, V3(0.15, size, size), c1, CF(base) * CFrame.Angles(0, 0, math.pi / 2), 0.65, 1.8)
+local inner = part(CY, V3(0.2, size * 0.55, size * 0.55), c2, CF(base + V3(0, 0.05, 0)) * CFrame.Angles(0, 0, math.pi / 2), 0.5, 1.8)
+local sp = {}
+for k = 1, n do sp[k] = part(K, V3(size, 0.12, 0.3), k % 2 == 0 and c1 or c2, CF(base), 0.2, 1.8) end
+local t0 = os.clock()
+task.spawn(function()
+while os.clock() - t0 < 1.1 do
+local a = (os.clock() - t0) * 3.5 * dir
+for k, s in ipairs(sp) do s.CFrame = CF(base) * CFrame.Angles(0, a + k * math.pi / n, 0) end
+RunService.Heartbeat:Wait()
+end
+for _, p in ipairs(sp) do tween(p, 0.4, { Transparency = 1 }) end
+tween(disc, 0.4, { Transparency = 1 })
+tween(inner, 0.4, { Transparency = 1 })
+end)
+end
+FX.helix = function(r, c1, c2, v)
+local n = 2 + v * 2
+local orbs = {}
+for k = 1, n do orbs[k] = mkOrb(k % 2 == 0 and c1 or c2, 0.9, 1.6) end
+local t0 = os.clock()
+task.spawn(function()
+while os.clock() - t0 < 0.9 and r.Parent do
+local t = os.clock() - t0
+for k, o in ipairs(orbs) do
+local a = t * (7 + v) + k * (math.pi * 2 / n)
+local h = (t * 4 + k * 0.7) % 7
+o.CFrame = CF(r.Position + V3(math.cos(a) * 3.6, h - 2.5, math.sin(a) * 3.6))
+end
+RunService.Heartbeat:Wait()
+end
+for _, o in ipairs(orbs) do tween(o, 0.2, { Transparency = 1 }) end
+end)
+end
+FX.crown = function(r, c1, c2, v)
+local n = 4 + v * 2
+local pos = r.Position
+for k = 1, n do
+task.delay(k * 0.05, function()
+local a = k / n * math.pi * 2
+local x, z = math.cos(a) * (6 + v * 2), math.sin(a) * (6 + v * 2)
+bolt(pos + V3(x, 45, z), pos + V3(x, -2.5, z), k % 2 == 0 and c1 or c2, 0.55, 0.3, 9)
+burst(pos + V3(x, -2, z), c1, 4, 0.25)
+end)
+end
+ring(pos - V3(0, 2.5, 0), c1, 4, 18 + v * 10, 0.6)
+end
+FX.blades = function(r, c1, c2, v)
+local n = 6 + v * 2
+local bl = {}
+for k = 1, n do bl[k] = part(K, V3(0.35, 0.35, 5 + v), k % 2 == 0 and c1 or c2, CF(0, -500, 0), 0.05, 1.5) end
+local t0 = os.clock()
+task.spawn(function()
+while os.clock() - t0 < 0.95 and r.Parent do
+local t = os.clock() - t0
+local rad = t < 0.55 and 6 or 6 + (t - 0.55) * 60
+local a0 = t * 8
+for k, b in ipairs(bl) do
+b.CFrame = CF(r.Position + V3(0, 1.5, 0)) * CFrame.Angles(0, a0 + k * math.pi * 2 / n, 0) * CF(0, 0, -rad) * CFrame.Angles(0, math.pi / 2, 0)
+if t > 0.55 then b.Transparency = math.min(1, (t - 0.55) * 2.5) end
+end
+RunService.Heartbeat:Wait()
+end
+for _, b in ipairs(bl) do b:Destroy() end
+end)
+end
+FX.void = function(r, c1, c2, v)
+local c = fwd(r, 6 + v * 2, 2.5)
+local core = part(B, V3(1, 1, 1) * 2, Color3.new(0, 0, 0), CF(c), 0, 1.6)
+local disc = part(CY, V3(0.3, 7 + v * 2, 7 + v * 2), c1, CF(c), 0.35, 1.6)
+glow(core, c1, 20, 3)
+local field = part(B, V3(1, 1, 1) * 22, c1, CF(c), 1, 1.6)
+local e = pullFX(field, c2, 110)
+tween(core, 0.6, { Size = V3(1, 1, 1) * (4 + v * 1.5) })
+local t0 = os.clock()
+task.spawn(function()
+while os.clock() - t0 < 0.7 do
+disc.CFrame = CF(c) * CFrame.Angles(0.5, 0, 0) * CFrame.Angles(0, (os.clock() - t0) * 9, 0) * CFrame.Angles(0, 0, math.pi / 2)
+RunService.Heartbeat:Wait()
+end
+e.Enabled = false
+burst(c, c1, 10 + v * 2, 0.4)
+tween(core, 0.2, { Transparency = 1 })
+tween(disc, 0.3, { Transparency = 1 })
+end)
+end
+FX.wings = function(r, c1, c2, v)
+local origin0 = r.CFrame
+for _, side in ipairs({ -1, 1 }) do
+for i = 1, 2 + v do
+local th = math.rad(15 + (i - 1) * 24)
+local L = 7 + i * 1.6
+local origin = (origin0 * CF(side * 0.8, 1.8, 1.2)).Position
+local dirW = origin0:VectorToWorldSpace(V3(side * math.cos(th), math.sin(th), 0.55)).Unit
+local b = part(K, V3(0.3, 0.3, 0.2), i % 2 == 0 and c1 or c2, CFrame.lookAt(origin, origin + dirW) * CF(0, 0, -0.1), 0.05, 1.4)
+tween(b, 0.35, { Size = V3(0.3, 0.3, L), CFrame = CFrame.lookAt(origin, origin + dirW) * CF(0, 0, -L / 2) })
+task.delay(0.8, function() tween(b, 0.5, { Transparency = 1 }) end)
+end
+end
+end
+FX.meteors = function(r, c1, c2, v)
+for k = 1, 3 + v * 2 do
+task.delay(k * 0.08, function()
+local tgt = r.Position + V3(RNG:NextNumber(-10, 10), -2.5, RNG:NextNumber(-10, 10)) + r.CFrame.LookVector * 6
+local st = tgt + V3(RNG:NextNumber(-5, 5), 42, RNG:NextNumber(-5, 5))
+projectile(CFrame.lookAt(st, tgt), k % 2 == 0 and c1 or c2, 1.8 + v * 0.4, (tgt - st).Magnitude, 0.35, function(p) burst(p, c1, 5 + v, 0.3) ring(p, c2, 2, 10 + v * 4, 0.4) end)
+end)
+end
+end
+FX.embers = function(r, c1, c2, v)
+local base = gpos(r)
+local p = part(B, V3(7, 0.5, 7), c1, CF(base), 1, 1.4)
+local e = sparks(p, c1, 0, 12 + v * 3, 1.2)
+e.Rate, e.Lifetime, e.Acceleration = 120 + v * 40, NumberRange.new(0.6, 1.3), V3(0, 24, 0)
+local e2 = sparks(p, c2, 0, 8, 0.8)
+e2.Rate, e2.Lifetime, e2.Acceleration = 60, NumberRange.new(0.8, 1.5), V3(0, 30, 0)
+task.delay(0.65, function() e.Enabled = false e2.Enabled = false end)
+ring(base, c1, 3, 16 + v * 6, 0.5)
+end
+FX.stomp = function(r, c1, c2, v)
+local pos = r.Position - V3(0, 2.5, 0)
+for k = 0, 1 + v do task.delay(k * 0.1, function() ring(pos, k % 2 == 0 and c1 or c2, 3, 24 + k * 14 + v * 6, 0.6) end) end
+rocks(r.Position, 6 + v * 4, 24 + v * 6)
+crack(r, c1, 14 + v * 6)
+shake(0.4 + v * 0.15, 0.3)
+end
+FX.clones = function(r, c1, c2, v)
+local n = 2 + v
+for k = 1, n do
+task.delay(k * 0.07, function()
+local a = (k / n - 0.5) * 2.4
+ghost(k % 2 == 0 and c1 or c2, 0.55, 0.35, r.CFrame:VectorToWorldSpace(V3(math.sin(a) * 6, 0, 2 + math.cos(a) * 3)))
+end)
+end
+streak(r, c1, 16 + v * 6, 0.8)
+end
+FX.pylons = function(r, c1, c2, v)
+for k = 1, 4 do
+local a = k * math.pi / 2 + math.pi / 4
+local base = r.Position + V3(math.cos(a) * 8, -2.9, math.sin(a) * 8)
+local h = 12 + v * 4
+local p = part(CY, V3(0.2, 1.3, 1.3), c1, CF(base + V3(0, 0.1, 0)) * CFrame.Angles(0, 0, math.pi / 2), 0.15, 1.5)
+glow(p, c1, 12, 2)
+tween(p, 0.3, { Size = V3(h, 1.3, 1.3), CFrame = CF(base + V3(0, h / 2, 0)) * CFrame.Angles(0, 0, math.pi / 2) })
+task.delay(0.35, function()
+local nx = r.Position + V3(math.cos(a + math.pi / 2) * 8, -2.9 + h, math.sin(a + math.pi / 2) * 8)
+bolt(base + V3(0, h, 0), nx, c2, 0.4, 0.4, 7)
+end)
+task.delay(0.9, function() tween(p, 0.4, { Transparency = 1 }) end)
+end
+end
+FX.halo = function(r, c1, c2, v)
+local cf = r.CFrame * CF(0, 2.5, 4.5)
+for k = 0, 2 do task.delay(k * 0.1, function() ring(cf, k % 2 == 0 and c1 or c2, 4, 20 + v * 6 + k * 6, 1, true) end) end
+for k = 0, 11 do
+local ray = part(K, V3(0.25, 9, 0.25), c1, cf * CFrame.Angles(0, 0, k * math.pi / 6) * CF(0, 11, 0), 0.2, 1.4)
+tween(ray, 0.9, { Transparency = 1 })
+end
+end
+FX.shards = function(r, c1, c2, v)
+for k = 1, 8 + v * 3 do
+local a, rr = RNG:NextNumber(0, math.pi * 2), RNG:NextNumber(3, 7)
+local p0 = r.Position + V3(math.cos(a) * rr, RNG:NextNumber(0, 6), math.sin(a) * rr)
+local o = part(K, V3(0.4, 1.8, 0.4), k % 2 == 0 and c1 or c2, CF(p0) * CFrame.Angles(RNG:NextNumber(0, 3), RNG:NextNumber(0, 3), 0), 0.15, 1.4)
+local dir = (p0 - r.Position).Unit
+task.delay(0.5, function() tween(o, 0.4, { CFrame = o.CFrame + dir * 12, Transparency = 1 }) end)
+end
+end
+FX.dome = function(r, c1, c2, v)
+shell(r.Position, c1, 16 + v * 8, 0.9)
+task.delay(0.15, function() shell(r.Position, c2, 24 + v * 8, 0.8) end)
+local field = part(B, V3(1, 1, 1) * 18, c1, CF(r.Position), 1, 1.2)
+local e = pullFX(field, c2, 90)
+task.delay(0.7, function() e.Enabled = false end)
+ring(r.Position - V3(0, 2.5, 0), c1, 4, 20 + v * 6, 0.6)
+end
+FX.spiral = function(r, c1, c2, v)
+for k = 0, 4 + v * 2 do task.delay(k * 0.05, function() ring(r.Position + V3(0, k * 1.2 - 2, 0), k % 2 == 0 and c1 or c2, 4, 10 + k * 1.5 + v * 2, 0.5) end) end
+end
+FX.swords = function(r, c1, c2, v)
+for k = 1, 3 + v * 2 do
+task.delay(k * 0.07, function()
+local tgt = fwd(r, 6 + RNG:NextNumber(0, 8), -2.5, RNG:NextNumber(-8, 8))
+local b = part(K, V3(0.5, 0.5, 10), k % 2 == 0 and c1 or c2, CF(tgt + V3(0, 40, 0)) * CFrame.Angles(math.pi / 2, 0, 0), 0.05, 1.6)
+tween(b, 0.25, { CFrame = CF(tgt + V3(0, 4.5, 0)) * CFrame.Angles(math.pi / 2, 0, 0) })
+task.delay(0.25, function() burst(tgt, c1, 5, 0.25) end)
+task.delay(0.9, function() tween(b, 0.4, { Transparency = 1 }) end)
+end)
+end
+end
+FX.sun = function(r, c1, c2, v)
+local c = (r.CFrame * CF(0, 9, 6)).Position
+local ball = part(B, V3(1, 1, 1) * 2, c2, CF(c), 0.05, 1.5)
+glow(ball, c1, 50, 4)
+tween(ball, 0.6, { Size = V3(1, 1, 1) * (8 + v * 2.5) })
+local rays = {}
+local L = 12 + v * 3
+for k = 1, 12 do rays[k] = part(K, V3(0.25, 0.25, L), c1, CF(c), 0.25, 1.5) end
+local t0 = os.clock()
+local rc = r.CFrame
+task.spawn(function()
+while os.clock() - t0 < 0.9 do
+local a = (os.clock() - t0) * 2.5
+for k, ray in ipairs(rays) do
+local d = rc:VectorToWorldSpace(V3(math.cos(a + k * math.pi / 6), math.sin(a + k * math.pi / 6), 0))
+ray.CFrame = CFrame.lookAt(c, c + d) * CF(0, 0, -L / 2)
+end
+RunService.Heartbeat:Wait()
+end
+for _, ray in ipairs(rays) do tween(ray, 0.4, { Transparency = 1 }) end
+tween(ball, 0.4, { Transparency = 1 })
+end)
+end
+FX.cross = function(r, c1, c2, v)
+local base = gpos(r) + V3(0, 0.1, 0)
+local _, yaw = r.CFrame:ToEulerAnglesYXZ()
+for k = 0, 1 do
+local a = part(K, V3(26 + v * 6, 0.2, 1.4), k == 0 and c1 or c2, CF(base) * CFrame.Angles(0, yaw + math.rad(45 + k * 90), 0), 0.1, 1.2)
+tween(a, 0.8, { Transparency = 1, Size = V3(36 + v * 8, 0.05, 0.1) })
+end
+streak(r, c1, 10 + v * 5, 0.6)
+end
+FX.smoke = function(r, c1, c2, v)
+shell(r.Position, Color3.fromRGB(15, 10, 20), 22 + v * 6, 0.9)
+shell(r.Position, c1, 14 + v * 5, 0.6)
+ring(r.Position - V3(0, 2.5, 0), c1, 4, 26 + v * 8, 0.7)
+ghost(c2, 0.5, 0.5)
+end
+local SND = { embers = { S.rocket, 0.7, 1.5 }, void = { S.bass, 1.2, 0.5 }, dome = { S.glass, 0.8, 0.8 }, spiral = { S.whoosh, 1, 1.2 }, rune = { S.ping, 0.8, 0.6 }, halo = { S.bass, 1, 0.8 }, crown = { S.boom, 1, 1.3 }, shards = { S.glass, 1, 1.1 }, blades = { S.metal, 0.8, 1.2 }, cross = { S.slash, 1, 1.4 }, pylons = { S.thump, 1, 0.7 }, sun = { S.flash, 0.9, 0.8 }, swords = { S.metal, 1, 0.7 }, smoke = { S.bass, 1, 0.6 }, meteors = { S.rocket, 1, 0.9 }, stomp = { S.thump, 1.2, 0.6 }, clones = { S.snap, 1, 1.2 }, wings = { S.whoosh, 1.1, 0.9 }, helix = { S.water, 0.8, 1.2 } }
+-- one DIFFERENT (motif, variant) per move: name, variant 1-3
+local LOOK = {
+Gojo = { base = { { "embers", 1 }, { "void", 1 }, { "dome", 1 }, { "spiral", 1 } }, ult = { { "rune", 3 }, { "halo", 3 }, { "crown", 3 }, { "shards", 3 } } },
+Sukuna = { base = { { "blades", 1 }, { "cross", 1 }, { "pylons", 1 }, { "dome", 2 } }, ult = { { "sun", 3 }, { "swords", 3 }, { "embers", 3 }, { "smoke", 3 } } },
+Saiyan = { base = { { "meteors", 1 }, { "stomp", 1 }, { "spiral", 2 }, { "clones", 1 } }, ult = { { "crown", 2 }, { "wings", 2 }, { "sun", 2 }, { "void", 2 } } },
+Breath = { base = { { "helix", 1 }, { "rune", 1 }, { "dome", 3 }, { "clones", 2 } }, ult = { { "embers", 2 }, { "crown", 1 }, { "meteors", 3 }, { "halo", 2 } } },
+Esper = { base = { { "shards", 1 }, { "helix", 2 }, { "pylons", 2 }, { "stomp", 2 } }, ult = { { "sun", 1 }, { "meteors", 2 }, { "spiral", 3 }, { "crown", 3 } } },
+Shadow = { base = { { "blades", 2 }, { "helix", 3 }, { "stomp", 3 }, { "cross", 3 } }, ult = { { "smoke", 1 }, { "swords", 2 }, { "clones", 3 }, { "sun", 3 } } },
+}
+local SKY_VOID = { density = 0.5, color = Color3.new(0, 0, 0), decay = Color3.new(0, 0, 0), haze = 3, ambient = Color3.fromRGB(12, 12, 24), brightness = 0.4, clock = 0 }
+local SKY_RED = { density = 0.5, color = Color3.fromRGB(80, 0, 10), decay = Color3.fromRGB(40, 0, 5), haze = 3, ambient = Color3.fromRGB(60, 8, 12), brightness = 0.5, clock = 18 }
+local SKY_MOON = { density = 0.4, color = Color3.fromRGB(20, 20, 60), decay = Color3.fromRGB(10, 10, 40), haze = 2, ambient = Color3.fromRGB(25, 25, 60), brightness = 0.5, clock = 0 }
+local SKY_GOLD = { density = 0.35, color = Color3.fromRGB(255, 200, 80), decay = Color3.fromRGB(255, 160, 40), haze = 2, ambient = Color3.fromRGB(120, 90, 40), brightness = 3, clock = 12 }
+-- one different cinematic per ult: screen lines style, tint, zoom, bloom, sky
+local CINE = {
+Gojo = { { lines = "radial", tint = BLUE, zoom = -10 }, { lines = "rain", tint = BLUE, zoom = -14, bloom = 1.6 }, { lines = "diag", tint = PURPLE, zoom = -12, bloom = 1.8 }, { lines = "side", tint = WHT, zoom = -18, sky = SKY_VOID } },
+Sukuna = { { lines = "diag", tint = ORANGE, zoom = -12 }, { lines = "side", tint = RED, zoom = -16 }, { lines = "rain", tint = DARKRED, zoom = -10 }, { lines = "radial", tint = RED, zoom = -18, sky = SKY_RED } },
+Saiyan = { { lines = "side", tint = GOLD, zoom = -14 }, { lines = "diag", tint = SILV, zoom = -12 }, { lines = "radial", tint = CYAN, zoom = -16, bloom = 1.8 }, { lines = "rain", tint = CYAN, zoom = -10, sky = SKY_GOLD } },
+Breath = { { lines = "diag", tint = ORANGE, zoom = -12 }, { lines = "side", tint = GOLD, zoom = -14 }, { lines = "rain", tint = TEAL, zoom = -10 }, { lines = "radial", tint = ORANGE, zoom = -16, sky = SKY_GOLD } },
+Esper = { { lines = "radial", tint = GRN, zoom = -12 }, { lines = "diag", tint = GRN, zoom = -10 }, { lines = "rain", tint = WHT, zoom = -14 }, { lines = "side", tint = GRN, zoom = -16, bloom = 1.8 } },
+Shadow = { { lines = "side", tint = RED, zoom = -12 }, { lines = "diag", tint = SILV, zoom = -14 }, { lines = "radial", tint = VIOLET, zoom = -10 }, { lines = "rain", tint = SILV, zoom = -18, sky = SKY_MOON } },
+}
+local function cinema(r, cfg, col)
+local tc = cfg.tint or col
+letterbox(3)
+speedLines(tc, 0.8, cfg.lines)
+vignette(tc, 2.4)
+bloomPulse(cfg.bloom or 1.2, 2.4)
+tint(tc, 0.25, 0.12, 2.2)
+fov(cfg.zoom or -10, 1)
+if cfg.sky then skyShift(cfg.sky, 3.2) end
+end
+local OUTS = {
+function(r, c1, c2) for k = 0, 2 do task.delay(k * 0.1, function() ring(r.Position - V3(0, 2.5, 0), c1, 4, 30 + k * 14, 0.6) end) end end,
+function(r, c1, c2) flash(c1, 0.4, 0.5) burst(r.Position + V3(0, 2, 0), c2, 10, 0.4) end,
+function(r, c1, c2)
+local p = part(B, V3(14, 0.5, 14), c1, CF(r.Position + V3(0, 10, 0)), 1, 1.2)
+local e = sparks(p, c1, 0, 6, 1)
+e.Rate, e.Lifetime, e.Acceleration = 100, NumberRange.new(0.8, 1.4), V3(0, -30, 0)
+task.delay(0.7, function() e.Enabled = false end)
+end,
+function(r, c1, c2) ring(r.Position, c1, 4, 56, 0.7) shake(0.5, 0.3) sfx(S.thump, 0.7, 0.9) end,
+function(r, c1, c2) ghost(c1, 0.5, 0.4, V3(3, 0, 0)) ghost(c2, 0.5, 0.4, V3(-3, 0, 0)) streak(r, c1, 12, 0.6) end,
+function(r, c1, c2) pillar(r.Position - V3(0, 2.9, 0), c2, 40, 3, 0.7) ring(r.Position, c2, 3, 34, 0.6) end,
+function(r, c1, c2) burst(fwd(r, 6, 3), c1, 8, 0.4) sfx(S.glass, 0.7, 1.4) end,
+}
+local SETORDER = { Gojo = 1, Sukuna = 2, Saiyan = 3, Breath = 4, Esper = 5, Shadow = 6 }
+local function upgradeMove(key, slot, fn, ult)
 return function(r, ...)
 local set = SETS[key]
-local col = set.aura
-castCircle(r, col, ult and 20 or 11, ult and 1.6 or 0.7)
-orbiters(r, SIGC[key], ult and 1.5 or 0.6, ult and 6 or 3.6)
-trailBody(col, ult and 1.4 or 0.5)
-sfx(S.whoosh, ult and 1 or 0.6, ult and 0.6 or 1.3)
-sfx(S.ping, 0.4, ult and 0.5 or 1.6)
+local pair = SIGC[key]
+local cA, cB = pair[1], pair[2]
+if ult then cA, cB = cB, cA end
+local look = LOOK[key][ult and "ult" or "base"][slot]
+local fx = FX[look[1]]
+local sn = SND[look[1]]
+if sn then sfx(sn[1], ult and sn[2] * 1.3 or sn[2], sn[3]) end
+if fx then pcall(fx, r, cA, cB, look[2]) end
 if ult then
-letterbox(3)
-speedLines(col, 0.7)
-bloomPulse(1.2, 2.4)
-tint(col, 0.25, 0.12, 2.2)
-crack(r, col, 26)
-pillar(r.Position - V3(0, 2.9, 0), col, 50, 5, 1)
+cinema(r, CINE[key][slot], set.aura)
 sfx(S.bass, 1.3, 0.55)
 pose("charge", 0.45)
 shake(0.35, 0.4)
 task.wait(0.42)
 end
 local ok, e = pcall(fn, r, ...)
+local o = OUTS[(SETORDER[key] + slot + (ult and 2 or 0)) % #OUTS + 1]
+pcall(o, r, cA, cB)
 if ult then
 ring(r.Position, WHT, 4, 60, 0.8)
 fov(8, 0.7)
@@ -25593,20 +25937,22 @@ end
 if not ok then error(e, 0) end
 end
 end
+local ENTER = { Gojo = { "halo", "rune" }, Sukuna = { "smoke", "swords" }, Saiyan = { "crown", "embers" }, Breath = { "embers", "sun" }, Esper = { "shards", "spiral" }, Shadow = { "smoke", "clones" } }
 for key, set in pairs(SETS) do
 for i = 1, 4 do
-if set.base[i] then set.base[i] = upgradeMove(key, set.base[i], false) end
-if set.ult[i] then set.ult[i] = upgradeMove(key, set.ult[i], true) end
+if set.base[i] then set.base[i] = upgradeMove(key, i, set.base[i], false) end
+if set.ult[i] then set.ult[i] = upgradeMove(key, i, set.ult[i], true) end
 end
 local en = set.enter
 set.enter = function(r)
+local pair = SIGC[key]
 letterbox(2.2)
 bloomPulse(1.5, 2)
+vignette(set.aura, 2)
+speedLines(set.aura, 0.9, "radial")
 crack(r, set.aura, 34)
 pillar(r.Position - V3(0, 2.9, 0), set.aura, 70, 8, 1.4)
-castCircle(r, set.aura, 26, 2)
-speedLines(set.aura, 0.9)
-orbiters(r, SIGC[key], 2.2, 7)
+for _, nm in ipairs(ENTER[key]) do pcall(FX[nm], r, pair[1], pair[2], 3) end
 sfx(S.bomb, 0.8, 0.6)
 pcall(en, r)
 end
@@ -25735,6 +26081,56 @@ if pg then
 for _, o in ipairs(pg:GetDescendants()) do pcall(tryHook, o) end
 table.insert(TS.conns, pg.DescendantAdded:Connect(function(o) task.defer(pcall, tryHook, o) end))
 end
+local GuiService = game:GetService("GuiService")
+local function safeGet() local ok, v = pcall(function() return store.get("tsbM1Learn", "") end) return ok and v or "" end
+TS.learned = {}
+for nm in string.gmatch(safeGet(), "[^;]+") do TS.learned[nm] = true end
+local function keyOf(o)
+local p = o.Parent
+return string.lower((p and p.Parent and p.Parent.Name or "") .. "/" .. (p and p.Name or "") .. "/" .. o.Name)
+end
+local function looksM1(o)
+local d = 0
+while o and o:IsA("GuiObject") and d < 4 do
+if TS.learned[keyOf(o)] then return true end
+local nm = string.lower(o.Name)
+if #nm <= 16 and (nm == "m1" or string.find(nm, "^m1") or string.find(nm, "m1$") or string.find(nm, "attack", 1, true)) then return true end
+if (o:IsA("TextButton") or o:IsA("TextLabel")) and string.lower(o.Text) == "m1" then return true end
+o = o.Parent
+d += 1
+end
+return false
+end
+table.insert(TS.conns, UIS.InputBegan:Connect(function(i) -- v40.31: whatever is under your finger is checked, so it works for any kind of GUI object
+if i.UserInputType ~= Enum.UserInputType.Touch then return end
+local pg2 = player:FindFirstChildOfClass("PlayerGui")
+if not pg2 then return end
+local inset = GuiService:GetGuiInset()
+local list = pg2:GetGuiObjectsAtPosition(i.Position.X - inset.X, i.Position.Y - inset.Y)
+if #list == 0 then list = pg2:GetGuiObjectsAtPosition(i.Position.X, i.Position.Y) end
+if TS.learning then
+local pick
+for _, o in ipairs(list) do
+local g = o:FindFirstAncestorOfClass("ScreenGui")
+if not (g and (string.sub(g.Name, 1, 3) == "HH_" or g.Name == "TouchGui")) and o.Visible then
+if o:IsA("GuiButton") then pick = o break end
+pick = pick or o
+end
+end
+if pick then
+TS.learned[keyOf(pick)] = true
+local keys = {}
+for k in pairs(TS.learned) do keys[#keys + 1] = k end
+pcall(function() store.set("tsbM1Learn", table.concat(keys, ";")) end)
+TS.learning = false
+banner("M1 BUTTON LEARNED: " .. pick.Name, CYAN, 1.8)
+end
+return
+end
+for _, o in ipairs(list) do
+if looksM1(o) then fire(0) break end
+end
+end))
 if TS.pad and pg then
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "HH_TSB_M1", false, 40
@@ -25788,6 +26184,15 @@ infoL = addLabel(gamesP, "")
 statusL = addLabel(gamesP, "Custom Movesets is off.")
 addToggle(gamesP, "Auto Moveset By Character", function() TS.auto = true end, function() TS.auto = false end)
 if IS_TOUCH then
+addAction(gamesP, "Learn Game M1 Button (then tap it)", function()
+if not TS.on then banner("TURN ON CUSTOM MOVESETS FIRST", RED, 2) return end
+TS.learning = true
+banner("TAP THE GAME'S M1 BUTTON NOW", CYAN, 2.5)
+end)
+addAction(gamesP, "Forget Learned M1 Buttons", function()
+for k in pairs(TS.learned or {}) do TS.learned[k] = nil end
+pcall(function() store.set("tsbM1Learn", "") end)
+end)
 addToggle(gamesP, "Hide HH M1 Button (phones)", function() TS.pad = false if TS.on then startHooks() end end, function() TS.pad = true if TS.on then startHooks() end end)
 end
 refresh()
@@ -27095,7 +27500,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.30")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.31")
+addLabel(page, "V40.31: every Strongest Battlegrounds move now has its own look (19 effect styles in 3 variants, a different one per move, 48 in total) and every ult has its own cinematic (screen lines, edges, tint, zoom, sky). Phones: M1 is detected under your finger for any button type, and 'Learn Game M1 Button' lets you tap the game's M1 once so it is remembered.")
 addLabel(page, "V40.30: Strongest Battlegrounds movesets rebuilt on a new effects engine: layered reverb sounds, smooth camera shake, flying shards, echo rings, spinning cast circles, orbiting orbs, afterimage trails, ground cracks and light pillars on every move; ults now get cinematic bars, speed lines, bloom, a charge-up pose and a big settle shockwave; M1 is a 4-hit combo with a different pose, arc and sound per hit; new body poses (jab, hook, lunge, charge, slam, dual cast).")
 addLabel(page, "V40.29: The Strongest Battlegrounds Custom Movesets upgraded. M1 now works on phones (hooks the game's own M1 button and adds an HH M1 button), M1 is a 4-hit combo with a finisher, and Hero Hunter, Wild Psychic and Deadly Ninja get their own movesets with all different base and ult moves 1-4.")
 addLabel(page, "V40.28: FULL MOBILE + PC. Phones and tablets are detected automatically: the window fills the screen with bigger tap targets, the HH button opens and closes the menu, the fly pad works with the thumbstick, and the Performance HUD can be dragged with a finger. Faster everywhere: fixed-colour themes no longer wake up every frame, animated themes slow down while the menu is hidden, and on phones UI Effects start OFF and FPS Boost starts ON (both can be changed in Settings / Performance).")
