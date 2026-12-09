@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.32", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.33", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -26983,21 +26983,1717 @@ O.fade(0.6)
 end,
 }
 
+-- ===== v40.33 TIMELINE ENGINE =====
+-- Every effect is now scheduled on a timeline that is locked to the REAL ability:
+--  1) wiki timings (M1 startup frames, wind-ups, cutscene lengths, counter windows, real cooldowns) are the design clock
+--  2) the game's own AnimationTrack is probed when you press a move: its real length stretches/shrinks the whole timeline
+--  3) if the game never played a move (cooldown, stun, ragdoll) nothing plays; if the real animation is cut short, every
+--     effect of that move is removed on the spot (no explosions after an interrupted move)
+-- Sustained effects (charge orbs, beams, auras, counter stances, hum sounds) live exactly from their start to their release.
+do local okTM, errTM = pcall(function()
+local TM = { active = {} }
+TS.TM = TM
+local clock = os.clock
+local PR = { list = {}, seen = 0, an = nil, gen = -1 }
+TS.sync = true
+
+-- ---------- animation probe ----------
+TM.watch = function()
+	local ch = player.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local an = hum and hum:FindFirstChildOfClass("Animator")
+	if an and (PR.an ~= an or PR.gen ~= TS.loopTok) then
+		PR.an, PR.gen = an, TS.loopTok
+		table.insert(TS.conns, an.AnimationPlayed:Connect(function(tr)
+			PR.seen += 1
+			table.insert(PR.list, { tr = tr, t = clock() })
+			if #PR.list > 30 then table.remove(PR.list, 1) end
+		end))
+	end
+end
+local function pickTrack(since, win, back)
+	local best
+	for i = #PR.list, 1, -1 do
+		local e = PR.list[i]
+		if e.t >= since - (back or 0.04) and e.t <= since + win then
+			local len, looped, spd = 0, false, 1
+			pcall(function() len, looped, spd = e.tr.Length, e.tr.Looped, e.tr.Speed end)
+			if (not looped) and len > 0.25 and (not best or len > best.len) then best = { tr = e.tr, len = len, spd = spd, t = e.t } end
+		end
+	end
+	return best
+end
+
+-- ---------- layered sound (all built-in sounds, pitch-shifted, filtered and looped for exactly as long as the effect lasts) ----------
+local function snd(id, v, pitch, fx, life)
+	local r = rootp()
+	if not r then return end
+	pcall(function()
+		local s = Instance.new("Sound")
+		s.SoundId = id
+		s.Volume = math.clamp((v or 1) * TS.vol, 0, 10)
+		s.PlaybackSpeed = (pitch or 1) * (0.97 + math.random() * 0.06)
+		s.RollOffMaxDistance = 450
+		if fx == "deep" or fx == "boom" then
+			local eq = Instance.new("EqualizerSoundEffect")
+			eq.LowGain, eq.MidGain, eq.HighGain = 6, -4, -8
+			eq.Parent = s
+		elseif fx == "bright" then
+			local eq = Instance.new("EqualizerSoundEffect")
+			eq.LowGain, eq.MidGain, eq.HighGain = -10, 0, 7
+			eq.Parent = s
+		elseif fx == "grit" then
+			local d = Instance.new("DistortionSoundEffect")
+			d.Level = 0.55
+			d.Parent = s
+		elseif fx == "wide" then
+			local c = Instance.new("ChorusSoundEffect")
+			c.Depth, c.Mix, c.Rate = 0.6, 0.5, 1.2
+			c.Parent = s
+		elseif fx == "echo" then
+			local e = Instance.new("EchoSoundEffect")
+			e.Delay, e.Feedback, e.DryLevel, e.WetLevel = 0.18, 0.45, 0, -6
+			e.Parent = s
+		end
+		if fx == "boom" or fx == "deep" or fx == "echo" or fx == "wide" then
+			local rv = Instance.new("ReverbSoundEffect")
+			rv.DecayTime, rv.Density, rv.Diffusion, rv.DryLevel, rv.WetLevel = 2.6, 0.85, 0.9, 0, -5
+			rv.Parent = s
+		end
+		s.Parent = r
+		s:Play()
+		Debris:AddItem(s, life or 8)
+	end)
+end
+-- a hum that loops for exactly dur seconds, pitch and volume swelling (charge-ups, beams, auras)
+local function hum(id, v, p0, p1, dur, M)
+	local r = rootp()
+	if not r then return end
+	local s = Instance.new("Sound")
+	s.SoundId, s.Looped = id, true
+	s.Volume, s.PlaybackSpeed = 0, p0
+	s.RollOffMaxDistance = 450
+	s.Parent = r
+	s:Play()
+	local peak = math.clamp(v * TS.vol, 0, 10)
+	TweenService:Create(s, TweenInfo.new(dur * 0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Volume = peak, PlaybackSpeed = p1 }):Play()
+	local function stop()
+		if not s.Parent then return end
+		local tw = TweenService:Create(s, TweenInfo.new(0.12), { Volume = 0 })
+		tw:Play()
+		task.delay(0.15, function() pcall(function() s:Destroy() end) end)
+	end
+	task.delay(dur, stop)
+	if M then table.insert(M.stops, stop) end
+	Debris:AddItem(s, dur + 2)
+end
+-- named recipes: each one stacks several sounds so a move has a start, a body and a hit
+local SND = {
+	swing = function(v, p) snd(S.slash, 0.55 * v, 1.25 * p, "bright") snd(S.whoosh, 0.25 * v, 2.2 * p, "bright") end,
+	slashHeavy = function(v, p) snd(S.slash, 0.8 * v, 0.8 * p, "deep") snd(S.lunge, 0.5 * v, 1.4 * p, "bright") snd(S.ping, 0.25 * v, 3 * p, "wide") end,
+	punch = function(v, p) snd(S.thump, 0.9 * v, 1.1 * p, "deep") snd(S.boom, 0.35 * v, 1.6 * p, "grit") snd(S.snap, 0.3 * v, 1.4 * p, "bright") end,
+	crunch = function(v, p) snd(S.thump, 1 * v, 0.7 * p, "boom") snd(S.metal, 0.5 * v, 0.7 * p, "grit") snd(S.boom, 0.5 * v, 1.2 * p, "deep") end,
+	boom = function(v, p) snd(S.boom, 1.2 * v, 0.7 * p, "boom") snd(S.bomb, 0.7 * v, 0.8 * p, "deep") snd(S.bass, 0.6 * v, 0.6 * p, "boom") snd(S.glass, 0.25 * v, 1.8 * p, "bright") end,
+	mega = function(v, p) snd(S.boom, 1.5 * v, 0.5 * p, "boom") snd(S.bomb, 1 * v, 0.55 * p, "boom") snd(S.bass, 1 * v, 0.45 * p, "deep") snd(S.rocket, 0.7 * v, 0.6 * p, "echo") snd(S.glass, 0.4 * v, 1.2 * p, "wide") end,
+	zap = function(v, p) snd(S.ping, 0.5 * v, 2.6 * p, "grit") snd(S.snap, 0.5 * v, 1.8 * p, "bright") snd(S.flash, 0.3 * v, 1.5 * p, "bright") end,
+	launch = function(v, p) snd(S.rocket, 0.9 * v, 1 * p, "echo") snd(S.whoosh, 0.7 * v, 0.8 * p, "wide") end,
+	shatter = function(v, p) snd(S.glass, 0.9 * v, 0.9 * p, "wide") snd(S.glass, 0.5 * v, 1.6 * p, "bright") snd(S.metal, 0.3 * v, 1.4 * p, "bright") end,
+	water = function(v, p) snd(S.water, 0.8 * v, 0.9 * p, "wide") snd(S.whoosh, 0.4 * v, 1.4 * p, "wide") end,
+	teleport = function(v, p) snd(S.flash, 0.6 * v, 1.6 * p, "bright") snd(S.whoosh, 0.5 * v, 2 * p, "wide") snd(S.ping, 0.2 * v, 3.2 * p, "wide") end,
+	stone = function(v, p) snd(S.thump, 1 * v, 0.55 * p, "boom") snd(S.metal, 0.3 * v, 0.5 * p, "deep") snd(S.boom, 0.4 * v, 0.9 * p, "deep") end,
+	charge = function(dur, v, M, id) hum(id or S.bass, 0.7 * v, 0.55, 1.5, dur, M) hum(S.whoosh, 0.4 * v, 0.8, 2.2, dur, M) end,
+}
+TM.SND = SND
+
+-- ---------- the timeline ----------
+local Mv = {}
+Mv.__index = Mv
+function Mv:at(t, fn) table.insert(self.ev, { t = t, fn = fn }) return self end
+function Mv:own(i) table.insert(self.kids, i) return i end
+function Mv:span(t0, t1, fn, done)
+	table.insert(self.ev, { t = t0, fn = function(M) table.insert(M.spans, { t0 = t0, t1 = t1, fn = fn, done = done }) end })
+	return self
+end
+function Mv:cancel()
+	if not self.alive then return end
+	self.alive = false
+	for _, s in ipairs(self.spans) do if s.done then pcall(s.done, self) end end
+	for _, st in ipairs(self.stops) do pcall(st) end
+	for _, k in ipairs(self.kids) do
+		pcall(function()
+			if k:IsA("BasePart") then
+				tween(k, 0.15, { Transparency = 1 })
+				for _, d in ipairs(k:GetDescendants()) do
+					if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then d.Enabled = false end
+				end
+				Debris:AddItem(k, 0.3)
+			else
+				k:Destroy()
+			end
+		end)
+	end
+	if TM.active[self.key] == self then TM.active[self.key] = nil end
+end
+function Mv:step(dt)
+	local now = clock()
+	local r = rootp()
+	if not r or r ~= self.r then self:cancel() return end
+	-- 1) wait for the game's own animation of this move: the timeline starts on the exact frame it started, and is stretched to its real length
+	if not self.confirmed then
+		local b = TS.sync and pickTrack(self.t0, 0.45, self.cfg.back)
+		if b then
+			self.confirmed, self.track, self.synced = true, b.tr, true
+			if self.cfg.fit then
+				local real = b.len / math.max(b.spd, 0.05)
+				self.scale = math.clamp(real / self.cfg.fit, 0.5, 2.2)
+			end
+			self.pos = math.max(0, (now - b.t) / self.scale)
+		elseif not TS.sync or (PR.seen == 0 and now - self.t0 >= 0.12) then
+			self.confirmed = true -- the probe sees nothing at all here, so run on the wiki timing alone
+			self.pos = (now - self.t0) / self.scale
+		elseif now - self.t0 >= 0.45 then
+			if self.cfg.confirm then
+				TS.last[self.cfg.cdkey or self.key] = 0 -- the game did not play this move (cooldown / stun), so we don't either
+				self:cancel()
+				return
+			end
+			self.confirmed = true
+			self.pos = (now - self.t0) / self.scale
+		else
+			return
+		end
+	else
+		self.pos += dt / self.scale
+	end
+	-- 2) the real animation ended before the move landed: it was interrupted, so remove everything
+	if self.track and self.cfg.base and self.pos < self.cfg.commit * 0.9 and now - self.t0 > 0.25 then
+		local playing = true
+		pcall(function() playing = self.track.IsPlaying end)
+		if not playing then self:cancel() return end
+	end
+	for _, e in ipairs(self.ev) do
+		if not e.done and self.pos >= e.t then
+			e.done = true
+			local ok, err = pcall(e.fn, self)
+			if not ok then MOB.dev.warn("[HehHehMenu] TSB fx error: " .. tostring(err)) end
+		end
+	end
+	for i = #self.spans, 1, -1 do
+		local s = self.spans[i]
+		local a = math.clamp((self.pos - s.t0) / math.max(s.t1 - s.t0, 0.001), 0, 1)
+		pcall(s.fn, a, self)
+		if a >= 1 then
+			table.remove(self.spans, i)
+			if s.done then pcall(s.done, self) end
+		end
+	end
+	if self.pos >= self.cfg.dur and #self.spans == 0 then self:cancel() end -- finished: anything still alive is faded out
+end
+-- cfg: dur = total design length, commit = when the move lands, fit = design length of the real animation, base = can be interrupted, confirm = needs the game to answer
+TM.run = function(r, key, cfg, build)
+	local old = TM.active[key]
+	if old then old:cancel() end
+	cfg.confirm = cfg.confirm ~= false
+	local M = setmetatable({ r = r, key = key, cfg = cfg, pos = 0, scale = 1, ev = {}, spans = {}, kids = {}, stops = {}, alive = true, t0 = clock() }, Mv)
+	TM.active[key] = M
+	build(M)
+	task.spawn(function()
+		local last = clock()
+		while M.alive and TS.on do
+			RunService.Heartbeat:Wait()
+			local n = clock()
+			local ok, err = pcall(M.step, M, n - last)
+			if not ok then MOB.dev.warn("[HehHehMenu] TSB timeline error: " .. tostring(err)) M:cancel() end
+			last = n
+		end
+		M:cancel()
+	end)
+	return M
+end
+TM.busy = function()
+	for _, m in pairs(TM.active) do
+		if m.alive and m.confirmed and m.cfg.lock and m.pos < m.cfg.lock then return true end
+	end
+	return false
+end
+TM.cancelAll = function() for _, m in pairs(TM.active) do m:cancel() end end
+
+-- ---------- effect primitives (all of them take a time) ----------
+function Mv:fx(t, fn) return self:at(t, function(M) fn(M) end) end
+function Mv:own3(O) self:own(O.core) self:own(O.mid) self:own(O.halo) return O end
+-- a charge-up: an orb that grows t0 -> t1 while particles are sucked into it, and rings collapse onto it
+function Mv:charge(h, t0, t1, col, s0, s1, posFn, core)
+	self:at(t0, function(M)
+		local p = posFn()
+		h.O = M:own3(orb(p, col, s0, t1 - t0 + 6, core))
+		h.well = M:own(part(B, V3(1, 1, 1) * s1 * 4, col, CF(p), 1, t1 - t0 + 6))
+		pullFX(h.well, col, 110)
+		for k = 0, 2 do
+			task.delay(k * (t1 - t0) / 3 * M.scale, function() if M.alive then hoop(CF(posFn()) * CFrame.Angles(RNG:NextNumber(0, 3), RNG:NextNumber(0, 3), 0), k % 2 == 0 and col or WHT, s1 * 3.2, s1 * 0.6, (t1 - t0) / 3 * M.scale, 10) end end)
+		end
+	end)
+	self:span(t0, t1, function(a)
+		if h.O then
+			local p = posFn()
+			h.O.go(p, lerp(s0, s1, a * a))
+			h.well.CFrame = CF(p)
+		end
+	end, function()
+		if h.well then for _, d in ipairs(h.well:GetDescendants()) do if d:IsA("ParticleEmitter") then d.Enabled = false end end end
+	end)
+	return h
+end
+function Mv:drop(h, t, life) self:at(t, function() if h.O then h.O.fade(life or 0.1) end end) end
+-- a body-following aura / stance between t0 and t1 (counters, guards, power-ups); fn(a, centre) runs every frame
+function Mv:stance(t0, t1, col, rate, fn)
+	local box = {}
+	self:at(t0, function(M)
+		local r = M.r
+		local p = M:own(part(B, V3(2, 4, 2), col, r.CFrame, 1, t1 - t0 + 4))
+		box.p = p
+		local _, e = E(r.Position, { color = col, rate = rate, dur = (t1 - t0) * M.scale, speed = 8, accel = V3(0, 12, 0), life = 1, s0 = 0.9, drag = 1 })
+		box.e = e
+		box.ph = p
+	end)
+	self:span(t0, t1, function(a, M)
+		local r = M.r
+		if box.e and box.e.Parent then box.e.Parent.CFrame = CF(r.Position - V3(0, 1.5, 0)) end
+		if fn then fn(a, r.Position, box) end
+	end, function() if box.e then box.e.Enabled = false end end)
+	return box
+end
+-- hit-stop on the screen at the moment of impact (a very short freeze of the camera feel: tiny zoom + shake + flash)
+function Mv:thud(t, power, col)
+	self:at(t, function()
+		shake(power, 0.18 + power * 0.2)
+		fov(-3 - power * 3, 0.22)
+		if col then flash(col, 0.18, 0.78) end
+	end)
+end
+-- the standard hit: orb flash + rings + sparks + smoke, plus an optional crater / rocks / pillar
+local function bang(pos, col, size, o)
+	o = o or {}
+	blast(pos, col, size, o.core)
+	radial(pos, col, math.floor(size * 1.3), size * 2.6, 0.9, 0.5)
+	if o.ground then
+		hoop(CF(pos), col, size * 0.4, size * 4.6, 0.65, 22)
+		dust(pos, size * 0.55)
+		crack({ Position = pos + V3(0, 2.9, 0) }, col, size * 2)
+	end
+	if o.rocks then rocks(pos, o.rocks, size * 2.6) end
+	if o.pillar then pillar(pos, col, size * 7, size * 0.7, 0.8) end
+	if o.sound ~= false then (SND[o.snd or "boom"] or SND.boom)(math.min(1.6, 0.6 + size / 18), 1) end
+end
+TM.bang = bang
+-- a ground line that carries a hit from a to b over time (shockwave runs, dashes, slashes)
+function Mv:sweep(t0, t1, a, b, col, w, fnHit)
+	local h = {}
+	self:at(t0, function(M)
+		h.p = M:own(part(B, V3(1, 1, 1) * w, col, CF(a), 0.1, t1 - t0 + 4))
+		glow(h.p, col, w * 3, 3)
+		local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+		a0.Position, a1.Position = V3(0, w / 2, 0), V3(0, -w / 2, 0)
+		a0.Parent, a1.Parent = h.p, h.p
+		h.tr = Instance.new("Trail")
+		h.tr.Attachment0, h.tr.Attachment1, h.tr.Lifetime, h.tr.Color, h.tr.LightEmission, h.tr.Transparency, h.tr.FaceCamera = a0, a1, 0.35, ColorSequence.new(col), 1, NumberSequence.new(0.05, 1), true
+		h.tr.Parent = h.p
+	end)
+	self:span(t0, t1, function(x)
+		if h.p then h.p.CFrame = CF(a:Lerp(b, x)) end
+	end, function()
+		if h.tr then h.tr.Enabled = false end
+		if h.p then tween(h.p, 0.15, { Transparency = 1 }) end
+		if fnHit then fnHit(b) end
+	end)
+	return h
+end
+
+TM.Mv = Mv
+TM.snd, TM.hum = snd, hum
+
+
+-- ---------- shared shortcuts ----------
+local function F(M, d, h, x) return fwd(M.r, d, h, x) end
+local function LK(M) return M.r.CFrame.LookVector end
+local function GP(M, d, x) local p = fwd(M.r, d or 0, 0, x) return V3(p.X, M.r.Position.Y - 2.9, p.Z) end
+local function rnd(a, b) return RNG:NextNumber(a, b) end
+local function cut(c, col, len, w, life) slash(c, col, len, w, life) slash(c, WHT, len * 0.8, w * 0.4, life * 0.9) end
+function Mv:every(t0, t1, n, fn)
+	for i = 1, n do
+		local a = (i - 1) / math.max(n - 1, 1)
+		self:at(t0 + (t1 - t0) * a, function(M) fn(M, i, a) end)
+	end
+	return self
+end
+-- a counter fired: drop every effect still waiting (stance rings, pulses), close the open spans, and let the move end `after` design-seconds from now
+function Mv:resolve(after)
+	for _, e in ipairs(self.ev) do e.done = true end
+	for i = #self.spans, 1, -1 do
+		local s = table.remove(self.spans, i)
+		if s.done then pcall(s.done, self) end
+	end
+	self.cfg.dur = self.pos + after
+end
+-- ribbon that follows a real limb of your character, so it shows the game's own swing exactly
+local LIMB = { R = { "RightHand", "Right Arm" }, L = { "LeftHand", "Left Arm" }, RF = { "RightFoot", "Right Leg" }, LF = { "LeftFoot", "Left Leg" } }
+local function limbTrail(k, col, w, life, hold, len)
+	local _, _, ch = rootp()
+	if not ch then return end
+	local p
+	for _, n in ipairs(LIMB[k]) do p = ch:FindFirstChild(n) if p then break end end
+	if not p then return end
+	local y = (string.find(p.Name, " ", 1, true)) and -0.9 or 0
+	local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+	a0.Position, a1.Position = V3(0, y, 0), V3(0, y - (len or w), 0)
+	a0.Parent, a1.Parent = p, p
+	local tr = Instance.new("Trail")
+	tr.Attachment0, tr.Attachment1, tr.Lifetime = a0, a1, life or 0.22
+	tr.Color, tr.LightEmission, tr.FaceCamera = ColorSequence.new(col, WHT), 1, true
+	tr.Transparency = NumberSequence.new(0.05, 1)
+	tr.WidthScale = NumberSequence.new(1, 0.15)
+	tr.Parent = p
+	task.delay(hold, function()
+		tr.Enabled = false
+		Debris:AddItem(tr, (life or 0.22) + 0.2)
+		Debris:AddItem(a0, (life or 0.22) + 0.3)
+		Debris:AddItem(a1, (life or 0.22) + 0.3)
+	end)
+end
+function Mv:limb(t0, t1, k, col, w, life, len)
+	return self:at(t0, function(M) limbTrail(k, col, w or 0.6, life or 0.22, (t1 - t0) * M.scale, len) end)
+end
+function Mv:ghosts(t0, t1, col, step)
+	local last = 0
+	return self:span(t0, t1, function()
+		if clock() - last >= (step or 0.06) then last = clock() ghost(col, 0.3, 0.6) end
+	end)
+end
+-- the ult cinematic (bars, speed lines, vignette, bloom, tint, zoom, sky) lasts exactly as long as the real cutscene
+function Mv:cine(key, i, t)
+	return self:at(t or 0.1, function(M)
+		local cfg = CINE[key][i]
+		local dur = math.min(M.cfg.dur * M.scale, 12)
+		local tc = cfg.tint or SETS[key].aura
+		letterbox(math.max(1.5, dur - 0.5))
+		speedLines(tc, 0.8, cfg.lines)
+		vignette(tc, math.min(dur, 6))
+		bloomPulse(cfg.bloom or 1.2, math.min(dur, 5))
+		tint(tc, 0.25, 0.12, math.min(dur, 5))
+		fov(cfg.zoom or -10, 1)
+		if cfg.sky then skyShift(cfg.sky, dur) end
+	end)
+end
+-- counter stances: fn runs the moment your health drops inside the window (that is the real counter trigger)
+function Mv:onHurt(fn)
+	local _, hm = rootp()
+	if not hm then return end
+	local prev, fired = hm.Health, false
+	local con = hm.HealthChanged:Connect(function(hp)
+		if hp < prev - 0.5 and not fired and self.alive and self.pos > 0.1 then
+			fired = true
+			self:at(self.pos, fn)
+		end
+		prev = hp
+	end)
+	table.insert(self.stops, function() con:Disconnect() end)
+end
+local function reg(set, kind, i, cfg, build)
+	cfg.base = kind == "base" and cfg.base ~= false
+	cfg.cdkey = (kind == "ult" and "u" or "b") .. i -- the key fire() uses for its cooldown, so a move the game refused gives its cooldown back
+	SETS[set][kind][i] = function(r)
+		local c = {}
+		for k, v in pairs(cfg) do c[k] = v end -- every cast gets its own copy (counters shorten their own length)
+		TM.run(r, set .. kind .. i, c, build)
+	end
+end
+
+-- ---------- M1: the swing is drawn from the click, and lands exactly on the character's real startup frame ----------
+local M1D = {
+	Gojo = { st = 0.18, kind = "fist" }, Sukuna = { st = 0.25, kind = "blade" }, Saiyan = { st = 0.22, kind = "ki" },
+	Breath = { st = 0.20, kind = "water" }, Esper = { st = 0.15, kind = "psy" }, Shadow = { st = 0.25, kind = "ninja" },
+}
+local M1LIMB = { fist = { "R", "L", "R", "R" }, blade = { "R", "R", "R", "R" }, ki = { "R", "LF", "L", "R" }, water = { "R", "L", "RF", "LF" }, psy = { "R", "L", "R", "L" }, ninja = { "R", "R", "RF", "LF" } }
+local M1HIT = {
+	fist = function(n, r, T, look, c1, c2, u)
+		E(T, { color = c1, n = 6 + n * 3, speed = 20 + n * 5, s0 = 0.9, life = 0.4, drag = 3 })
+		hoop(face(T, look), c1, 1, 3.5 + n * 1.4, 0.26, 12)
+		if n == 3 then seg(T - V3(0, 2, 0), T + V3(0, 5, 0), c2, 0.9, 0.05, 0.25) end
+		if n == 4 then
+			bang(fwd(r, 5.5, 1.2), c1, u and 10 or 6, { snd = "punch" })
+			hoop(face(T + look * 2, look), c2, 2, u and 30 or 20, 0.4, 14)
+			fov(-4, 0.3)
+		else
+			SND.punch(0.35 + 0.1 * n, 1.2 - 0.05 * n)
+		end
+	end,
+	blade = function(n, r, T, look, c1, c2, u)
+		local rt, up = r.CFrame.RightVector, r.CFrame.UpVector
+		local d = ({ rt + up * 0.8, -rt + up * 0.8, up, rt })[n]
+		laser(T - d * 2.8, T + d * 2.8, c1, 0.7 + n * 0.1, 0.18)
+		if n == 4 then
+			laser(T - (-rt + up * 0.8) * 3, T + (-rt + up * 0.8) * 3, c2, 1, 0.22)
+			hoop(face(T, look), c1, 2, u and 26 or 16, 0.35, 12)
+			SND.slashHeavy(0.8, 1)
+			shake(0.45, 0.2)
+		else
+			SND.slashHeavy(0.4 + 0.05 * n, 1.3)
+		end
+		E(T, { color = c1, n = 8, speed = 24, s0 = 0.8, life = 0.35, drag = 3 })
+	end,
+	ki = function(n, r, T, look, c1, c2, u)
+		burst(T, c1, 3 + n, 0.2)
+		E(T, { color = c2, n = 8 + n * 2, speed = 28, s0 = 0.9, life = 0.35, drag = 3 })
+		if n == 4 then
+			laser(T, T + look * 20, c1, 1.7, 0.22)
+			hoop(face(T + look * 2, look), c2, 2, 22, 0.4, 14)
+			SND.zap(0.7, 0.8) SND.punch(0.8, 0.9)
+			shake(0.5, 0.25)
+		else
+			SND.punch(0.4, 1.1 - n * 0.06)
+		end
+	end,
+	water = function(n, r, T, look, c1, c2, u)
+		arc(T, look, math.rad(n * 40), c1, 4, -1.2, 1.2, 0.16, 1.1)
+		E(T, { color = c1, n = 10, speed = 22, s0 = 0.8, life = 0.45, drag = 3 })
+		if n == 4 then
+			arc(T, look, math.rad(90), c2, 5, 1.3, -1.3, 0.2, 1.4)
+			hoop(CF(T), c1, 2, 16, 0.4, 14)
+			SND.water(0.7, 1) SND.punch(0.7, 0.9)
+			impact(T, c1, 5)
+		else
+			SND.water(0.3 + 0.05 * n, 1.4)
+		end
+	end,
+	psy = function(n, r, T, look, c1, c2, u)
+		hoop(face(T, look), c1, 1, 4 + n, 0.25, 10)
+		E(T, { color = c2, n = 6, speed = 16, s0 = 0.7, life = 0.4, drag = 3 })
+		SND.zap(0.25 + 0.05 * n, 1.3)
+		if n == 4 then
+			hoop(face(T + look * 3, look), c1, 2, 24, 0.45, 16)
+			radial(T, c1, 12, 14, 0.6, 0.3)
+			SND.punch(0.7, 1) shake(0.4, 0.2)
+		end
+	end,
+	ninja = function(n, r, T, look, c1, c2, u)
+		local rt, up = r.CFrame.RightVector, r.CFrame.UpVector
+		if n <= 2 then
+			local d = (n == 1) and (rt + up * 0.6) or (-rt + up * 0.6)
+			laser(T - d * 3, T + d * 3, c1, 0.6, 0.16)
+			SND.slashHeavy(0.35, 1.5)
+		else
+			smoke(T, 2, 5, nil)
+			hoop(CF(T), c1, 1.5, n == 4 and 14 or 8, 0.3, 10)
+			if n == 4 then hoop(CF(T), c2, 1, 18, 0.4, 8) SND.punch(0.6, 1.2) shake(0.35, 0.2) else SND.punch(0.4, 1.3) end
+		end
+		E(T, { color = c1, n = 8, speed = 22, s0 = 0.8, life = 0.35, drag = 3 })
+	end,
+}
+m1Combo = function(r, u, n, color)
+	if TM.busy() then return end
+	local key = TS.set
+	local P = M1D[key] or M1D.Gojo
+	local pair = SIGC[key] or { color, WHT }
+	local c1, c2 = pair[1], u and WHT or pair[2]
+	local l = M1LIMB[P.kind][n]
+	local long = (P.kind == "blade" or (P.kind == "ninja" and n <= 2))
+	limbTrail(l, c1, 0.5 + 0.1 * n, long and 0.28 or 0.2, P.st + 0.12, long and 4.5 or nil)
+	task.delay(P.st * 0.35, function() SND.swing(0.55 + 0.08 * n, 0.95 + 0.1 * n) end)
+	task.delay(P.st, function()
+		local r2 = rootp()
+		if not r2 then return end
+		pcall(M1HIT[P.kind], n, r2, fwd(r2, 3.8, 1.3), r2.CFrame.LookVector, c1, c2, u)
+		if u then ghost(c1, 0.25, 0.55) end
+	end)
+end
+
+
+-- ===================== GOJO (on The Strongest Hero / Saitama) =====================
+-- real timings: M1 starts in 11 frames. Death Counter window 10 s, Table Flip 8.5 s (push at once), Serious Punch 9.5 s (push at 1.5 s), Omni-Directional = stomp, leap between debris, explosion.
+SETS.Gojo.m1 = function() end
+SETS.Gojo.bcd = { 0.27, 20, 15, 10, 20 }
+SETS.Gojo.ucd = { 0.27, 20, 20, 20, 20 }
+
+reg("Gojo", "base", 1, { dur = 2.1, commit = 0.95, fit = 1.7, lock = 1.5 }, function(M) -- Reversal Red: charged during the long wind-up, released on the punch
+	local h = {}
+	M:at(0.05, function(M) SND.charge(0.85 * M.scale, 0.9, M) end)
+	M:charge(h, 0.05, 0.95, RED, 0.8, 3.8, function() return F(M, 3, 1.6) end)
+	M:limb(0.4, 1.15, "R", RED, 0.8, 0.25)
+	M:at(0.95, function(M)
+		local look = LK(M)
+		if h.O then h.O.fade(0.08) end
+		local p, g = F(M, 6.5, 0.6), GP(M, 6.5)
+		bang(p, RED, 11, { core = WHT, rocks = 12, ground = true, snd = "punch" })
+		SND.mega(0.7, 1.15)
+		for k = 1, 5 do task.delay(k * 0.05 * M.scale, function() hoop(face(g + look * (k * 7), look), k % 2 == 0 and WHT or RED, 3, 24, 0.4, 14) end) end
+		M:sweep(M.pos, M.pos + 0.3, p, p + look * 42, RED, 2.6, function(e) radial(e, RED, 14, 16, 0.8, 0.4) end)
+		flash(RED, 0.22, 0.55) shake(1.3, 0.35) fov(-6, 0.35)
+	end)
+end)
+
+reg("Gojo", "base", 2, { dur = 2.4, commit = 1.5, fit = 1.9, lock = 1.9 }, function(M) -- Lapse Blue: pulled tighter with every punch of the barrage, implodes on the last one
+	local h = {}
+	M:at(0.1, function(M) SND.charge(1.4 * M.scale, 1, M) end)
+	M:charge(h, 0.1, 1.5, BLUE, 1.2, 4.4, function() return F(M, 6.5, 2) end, Color3.new(0, 0, 0))
+	M:limb(0.25, 1.5, "R", BLUE, 0.5, 0.18):limb(0.25, 1.5, "L", CYAN, 0.5, 0.18)
+	M:every(0.3, 1.4, 9, function(M, i) -- one gravity pulse per punch
+		hoop(face(F(M, 6.5, 2), LK(M)), i % 2 == 0 and BLUE or WHT, 22 - i, 3, 0.3 * M.scale, 8)
+		shake(0.14, 0.1)
+		snd(S.thump, 0.25, 1.4 + i * 0.05, "deep")
+	end)
+	M:every(0.2, 1.3, 9, function(M, i) -- stones are dragged into it
+		local c, a = F(M, 6.5, 2), i * 0.9
+		local st = stone(c + V3(math.cos(a) * 11, rnd(-2, 3), math.sin(a) * 11), rnd(0.5, 1.2), 1.2)
+		tween(st, 0.7 * M.scale, { CFrame = CF(c), Size = V3(0.2, 0.2, 0.2) })
+	end)
+	M:at(1.5, function(M)
+		local c = F(M, 6.5, 2)
+		if h.O then h.O.fade(0.05) end
+		bang(c, BLUE, 13, { core = WHT, rocks = 8 })
+		shell(c, BLUE, 42, 0.5)
+		flash(BLUE, 0.3, 0.5)
+		SND.mega(0.8, 0.9)
+	end)
+end)
+
+reg("Gojo", "base", 3, { dur = 0.95, commit = 0.22, fit = 0.7, lock = 0.6 }, function(M) -- Infinity: a quick barrier that pops outward with the elbow
+	M:at(0.02, function(M)
+		local p = M.r.Position
+		hoop(face(p, LK(M)), CYAN, 9, 9, 0.25, 12)
+		hoop(face(p, M.r.CFrame.RightVector), WHT, 9, 9, 0.25, 10)
+		SND.swing(0.7, 0.8)
+	end)
+	M:limb(0.05, 0.3, "R", CYAN, 0.9, 0.2)
+	M:at(0.22, function(M)
+		local look = LK(M)
+		local p = F(M, 3.5, 1.2)
+		hoop(face(p, look), CYAN, 3, 26, 0.45, 18)
+		hoop(face(p + look * 3, look), WHT, 3, 34, 0.5, 12)
+		shell(p + look * 4, CYAN, 16, 0.4)
+		radial(p, CYAN, 18, 16, 0.7, 0.35)
+		E(p, { color = WHT, n = 40, dir = look, spread = 30, speed = 60, s0 = 1, life = 0.5, drag = 2 })
+		SND.punch(0.8, 0.9) snd(S.glass, 0.6, 0.7, "wide")
+		shake(0.7, 0.25) fov(-5, 0.25)
+	end)
+end)
+
+reg("Gojo", "base", 4, { dur = 1.35, commit = 0.5, fit = 1.0, lock = 0.9 }, function(M) -- Rising Blue: gathers under the target during the slow start, erupts on the uppercut
+	M:at(0.05, function(M) hoop(CF(GP(M, 4)), BLUE, 10, 3, 0.4, 14) SND.charge(0.45 * M.scale, 0.8, M) end)
+	M:every(0.05, 0.45, 4, function(M) E(GP(M, 4), { color = BLUE, n = 14, dir = V3(0, 1, 0), spread = 20, speed = 24, s0 = 0.9, life = 0.5, drag = 1 }) end)
+	M:limb(0.15, 0.6, "R", BLUE, 0.9, 0.25)
+	M:at(0.5, function(M)
+		local g = GP(M, 4.5)
+		hoop(CF(g), BLUE, 3, 30, 0.6, 22) dust(g, 7)
+		seg(g, g + V3(0, 90, 0), BLUE, 10, 2, 0.8)
+		seg(g, g + V3(0, 90, 0), WHT, 4.5, 1, 0.65)
+		E(g + V3(0, 2, 0), { n = 120, color = BLUE, dir = V3(0, 1, 0), spread = 25, speed = 80, s0 = 1.5, life = 1, drag = 1 })
+		for k = 0, 6 do task.delay(k * 0.05 * M.scale, function() hoop(CF(g + V3(0, k * 4, 0)), k % 2 == 0 and BLUE or WHT, 14, 3, 0.5, 14) end) end
+		rocks(g, 12, 40)
+		SND.boom(1, 1.1) flash(BLUE, 0.25, 0.4) fov(8, 0.5) shake(1, 0.5)
+	end)
+end)
+
+reg("Gojo", "ult", 1, { dur = 10, commit = 10, fit = 10 }, function(M) -- Infinity Counter = Death Counter: the stance lasts the real 10 s, and the counter fires only when you are hit
+	M:at(0.05, function(M) SND.charge(0.6, 0.5, M) flash(WHT, 0.35, 0.8) hoop(CF(GP(M, 0)), CYAN, 4, 22, 0.7, 14) shell(M.r.Position, CYAN, 14, 0.8) end)
+	M:stance(0.05, 9.9, CYAN, 16)
+	M:every(0.4, 9.6, 14, function(M, i) hoop(face(M.r.Position, V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).Unit), i % 2 == 0 and CYAN or WHT, 3, 12, 0.9 * M.scale, 6) end)
+	M:onHurt(function(M)
+		M:resolve(2.4)
+		local p = M.r.Position
+		flash(WHT, 0.6, 0.3) banner("INFINITY COUNTER", WHT, 1.4)
+		shell(p, CYAN, 40, 1.2) shell(p, WHT, 26, 1)
+		for k = 0, 7 do task.delay(k * 0.05, function() hoop(face(p, V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).Unit), k % 2 == 0 and WHT or BLUE, 5, 50, 1, 14) end) end
+		E(p, { n = 160, color = WHT, speed = 50, drag = 8, life = 3, s0 = 1.1 })
+		SND.shatter(1.2, 0.6) SND.mega(0.8, 0.9)
+		M:at(M.pos + 1.0, function(M) bang(F(M, 5, 1), CYAN, 16, { core = WHT, ground = true, pillar = true, rocks = 14 }) shake(1.6, 0.7) end)
+	end)
+	M:at(9.9, function(M) hoop(CF(GP(M, 0)), CYAN, 12, 3, 0.4, 10) end) -- the window closes
+end)
+
+reg("Gojo", "ult", 2, { dur = 8.5, commit = 8.5, fit = 8.5 }, function(M) -- Max Blue = Table Flip: the push is immediate, gravity then tears the ground up and throws it
+	M:cine("Gojo", 2)
+	M:at(0.05, function(M)
+		local g, p = GP(M, 0), M.r.Position
+		hoop(CF(g), CYAN, 4, 70, 0.7, 24) hoop(CF(g), WHT, 3, 50, 0.6, 14)
+		shell(p, BLUE, 34, 0.6) radial(p, WHT, 20, 22, 0.8, 0.4)
+		SND.mega(0.9, 0.8) shake(1.2, 0.5)
+	end)
+	local h = {}
+	M:at(0.4, function(M) SND.charge(2.1 * M.scale, 1.2, M) end)
+	M:charge(h, 0.4, 2.6, BLUE, 2, 8, function() return F(M, 12, 9) end, Color3.new(0, 0, 0))
+	M:every(0.4, 2.5, 14, function(M, i) -- the ground cracks and rubble starts to float
+		local g = GP(M, rnd(5, 18), rnd(-8, 8))
+		crack({ Position = g + V3(0, 2.9, 0) }, BLUE, rnd(6, 12))
+		local st = stone(g, rnd(0.8, 2), 4)
+		tween(st, 1.6 * M.scale, { CFrame = CF(g + V3(0, rnd(5, 11), 0)) * CFrame.Angles(rnd(0, 3), rnd(0, 3), 0) })
+		shake(0.2, 0.2)
+	end)
+	local slabs = {}
+	M:at(2.6, function(M) -- the rip
+		local look = LK(M)
+		if h.O then h.O.fade(0.1) end
+		for k = 1, 14 do
+			local a = (k / 14 - 0.5) * 1.8
+			local d = CFrame.lookAt(M.r.Position, M.r.Position + look) * CFrame.Angles(0, -a, 0)
+			local p = (d * CF(0, -2.2, -10 - (k % 3) * 3)).Position
+			local s = stone(p, rnd(4, 7), 7)
+			slabs[k] = { s = s, p = p, d = d }
+			tween(s, 0.5, { CFrame = CF(p + V3(0, 12, 0)) * CFrame.Angles(rnd(-0.4, 0.4), rnd(0, 3), rnd(-0.4, 0.4)) })
+		end
+		bang(F(M, 12, 0), BLUE, 18, { ground = true, rocks = 24, pillar = true })
+		flash(BLUE, 0.4, 0.5) shake(2, 0.9) fov(8, 0.6)
+	end)
+	M:at(3.3, function(M) -- thrown forward
+		for _, sl in ipairs(slabs) do
+			local to = (sl.d * CF(0, 0, -60)).Position
+			tween(sl.s, 1 * M.scale, { CFrame = CF(to) * CFrame.Angles(rnd(0, 6), rnd(0, 6), 0) }, Enum.EasingStyle.Quad)
+			task.delay(1 * M.scale, function() dust(to - V3(0, 1, 0), 6) hoop(CF(to), BLUE, 3, 22, 0.5, 14) tween(sl.s, 0.4, { Transparency = 1 }) end)
+		end
+		SND.launch(1, 0.7) SND.mega(0.8, 0.7)
+	end)
+	M:every(4.2, 6.4, 12, function(M) dust(GP(M, rnd(10, 40), rnd(-15, 15)), 6) end)
+	M:at(4.4, function(M) flash(WHT, 0.8, 0.7) end)
+end)
+
+reg("Gojo", "ult", 3, { dur = 9.5, commit = 6.3, fit = 9.5 }, function(M) -- Hollow Purple = Serious Punch: wind push at 1.5 s, red and blue spiral for the slow wind-up, merge, then the punch
+	M:cine("Gojo", 3)
+	M:at(1.5, function(M)
+		local p, look = M.r.Position, LK(M)
+		banner("HOLLOW PURPLE", PURPLE, 2.2)
+		hoop(face(p + look * 6, look), WHT, 4, 50, 0.6, 18) radial(p, WHT, 22, 24, 0.9, 0.45)
+		E(p, { color = WHT, n = 70, dir = look, spread = 40, speed = 70, s0 = 1.1, life = 0.6, drag = 2 })
+		SND.mega(0.9, 0.85) shake(1.1, 0.5)
+	end)
+	local OB, OR, P
+	M:at(1.9, function(M)
+		local c = F(M, 8, 3)
+		OB, OR = M:own3(orb(c, BLUE, 2.5, 9)), M:own3(orb(c, RED, 2.5, 9))
+		SND.charge(3.9 * M.scale, 1.3, M)
+	end)
+	M:span(1.9, 5.7, function(a, M)
+		if not OB then return end
+		local c = F(M, 8, 3)
+		local right = M.r.CFrame
+		local th, d = a * 17, lerp(8, 0, a * a)
+		local off = right:VectorToWorldSpace(V3(math.cos(th) * d, math.sin(th) * d, 0))
+		OB.go(c + off, 2.5 + a * 1.6) OR.go(c - off, 2.5 + a * 1.6)
+		if math.random() < 0.3 then spk(c + off, BLUE, 2, 14, 0.9) spk(c - off, RED, 2, 14, 0.9) end
+	end)
+	M:at(5.7, function(M)
+		local c = F(M, 8, 3)
+		OB.fade(0.05) OR.fade(0.05)
+		P = M:own3(orb(c, PURPLE, 4, 4))
+		flash(PURPLE, 0.35, 0.45) SND.mega(0.9, 0.6)
+	end)
+	M:span(5.7, 6.3, function(a, M) if P then P.go(F(M, 8, 3), lerp(4, 15, a)) end end)
+	M:at(6.3, function(M) -- the punch lands
+		local c, fw = F(M, 8, 3), LK(M)
+		local to = c + fw * 170
+		laser(c, to, PURPLE, 15, 1.2)
+		SND.mega(1.4, 0.45) snd(S.rocket, 1.2, 0.5, "echo")
+		for k = 0, 8 do
+			local p = c + fw * (k * 19)
+			task.delay(k * 0.04 * M.scale, function() hoop(face(p, fw), PURPLE, 4, 36, 0.7, 18) E(p, { n = 24, color = PURPLE, speed = 36, s0 = 1.6, life = 0.8, drag = 2 }) end)
+		end
+		local g = V3(c.X, M.r.Position.Y - 2.9, c.Z)
+		seg(g, g + fw * 170, DARK, 5, 5, 2.2) seg(g, g + fw * 170, PURPLE, 1.2, 1.2, 1.5)
+		smoke(c + fw * 40, 9, 14, ColorSequence.new(Color3.fromRGB(60, 20, 90), Color3.fromRGB(10, 5, 20)))
+		if P then P.fade(0.3) end
+		M:at(M.pos + 0.35, function(M) bang(to, PURPLE, 28, { core = WHT, ground = true, pillar = true, rocks = 20, snd = "mega" }) end)
+		shake(2.2, 1.4) fov(12, 1)
+	end)
+	M:every(6.8, 9.2, 10, function(M) dust(GP(M, rnd(20, 100)), 8) end) -- the crater settling
+end)
+
+reg("Gojo", "ult", 4, { dur = 5.8, commit = 4.6, fit = 5.8 }, function(M) -- Unlimited Void = Omni-Directional Punch: stomp, a field of stars, a leap between the debris, the final blast
+	M:cine("Gojo", 4)
+	M:at(0.55, function(M)
+		local pos, g = M.r.Position, GP(M, 0)
+		banner("UNLIMITED VOID", WHT, 2)
+		hoop(CF(g), WHT, 3, 60, 0.7, 24) crack(M.r, WHT, 28) rocks(g, 16, 36)
+		E(pos, { n = 300, color = WHT, speed = 70, drag = 2.2, life = 3, s0 = 0.9 })
+		E(pos, { n = 120, color = BLUE, speed = 50, drag = 2, life = 3, s0 = 1.6 })
+		shell(pos, WHT, 60, 1.2)
+		SND.mega(1, 0.7) shake(1.4, 0.7)
+	end)
+	M:every(0.8, 1.8, 10, function(M) -- debris rises
+		local g = GP(M, rnd(3, 14), rnd(-10, 10))
+		local st = stone(g, rnd(1, 2.4), 4)
+		tween(st, 1.4 * M.scale, { CFrame = CF(g + V3(0, rnd(6, 16), 0)) * CFrame.Angles(rnd(0, 3), rnd(0, 3), 0) })
+	end)
+	M:ghosts(1.5, 4.3, WHT, 0.07)
+	M:every(1.5, 4.3, 16, function(M, i) -- the leaps: white cuts crossing through the target point from every side
+		local c = F(M, 6, 1.5)
+		local d = V3(rnd(-1, 1), rnd(-0.5, 1), rnd(-1, 1)).Unit
+		seg(c + d * 16, c - d * 16, i % 3 == 0 and BLUE or WHT, 1.1, 0.05, 0.25)
+		spk(c, WHT, 6, 26, 0.9)
+		snd(S.snap, 0.35, 1.2 + i * 0.04, "bright")
+	end)
+	M:at(4.6, function(M)
+		local c = F(M, 6, 1.5)
+		bang(c, WHT, 24, { core = BLUE, ground = true, pillar = true, rocks = 18, snd = "mega" })
+		flash(WHT, 0.7, 0.2) shake(2, 1) fov(14, 1)
+	end)
+end)
+
+
+-- ===================== SUKUNA (on Blade Master) =====================
+-- real timings: M1 starts in 15 frames. Quick Slice = back dash then rapid slashes, Atmos Cleave = long wind-up, stomp, 4 slashes, slam,
+-- Pinpoint Cut = dash, kick, rising slash, Split Second = counter stance. Sunset 7 s, Solar Cleave = dash + thrust, Sunrise 6.5 s, Atomic Slash = long stance then one cut.
+SETS.Sukuna.m1 = function() end
+SETS.Sukuna.bcd = { 0.36, 20, 22, 17, 17.4 }
+SETS.Sukuna.ucd = { 0.36, 15, 15.2, 20, 100 }
+
+local function flameCut(c, d, col, len)
+	laser(c - d * len, c + d * len, col, 1.4, 0.3)
+	E(c, { tex = T_FIRE, color = ColorSequence.new(Color3.fromRGB(255, 220, 100), Color3.fromRGB(255, 70, 10)), n = 8, speed = 14, s0 = 2.2, s1 = 0, life = 0.6, accel = V3(0, 10, 0) })
+end
+
+reg("Sukuna", "base", 1, { dur = 1.8, commit = 0.4, fit = 1.5, lock = 1.4 }, function(M) -- Dismantle: back dash, then a storm of cuts at the cadence of the real slashes
+	M:ghosts(0, 0.32, RED, 0.05)
+	M:at(0.02, function(M) SND.swing(0.7, 0.8) streak(M.r, RED, 9, 0.8) end)
+	M:limb(0.3, 1.25, "R", RED, 0.45, 0.2, 5)
+	M:every(0.38, 1.22, 14, function(M, i)
+		local c = F(M, rnd(3, 6), rnd(0, 3), rnd(-3, 3))
+		cut(c, i % 3 == 0 and DARKRED or RED, rnd(9, 16), 0.5, 0.22)
+		snd(S.slash, 0.45, 1.1 + (i % 5) * 0.12, "bright")
+		if i % 4 == 0 then spk(c, WHT, 8, 24, 0.9) end
+	end)
+	M:at(1.25, function(M)
+		bang(F(M, 5, 1.2), RED, 8, { snd = "punch" })
+		SND.slashHeavy(0.9, 0.9) fov(-4, 0.3)
+	end)
+end)
+
+reg("Sukuna", "base", 2, { dur = 2.2, commit = 0.5, fit = 1.9, lock = 1.9 }, function(M) -- Cleave: stomp breaks the ground, four rising cuts, one slam
+	local h = {}
+	M:at(0.05, function(M) SND.charge(0.4 * M.scale, 0.7, M) end)
+	M:charge(h, 0.05, 0.45, RED, 0.5, 2, function() return F(M, 2, 3) end)
+	M:at(0.45, function(M)
+		if h.O then h.O.fade(0.05) end
+		local g = GP(M, 0)
+		hoop(CF(g), RED, 3, 36, 0.5, 20) crack(M.r, RED, 16) dust(g, 5)
+		SND.crunch(0.9, 1) shake(0.8, 0.3)
+	end)
+	M:limb(0.7, 1.55, "R", RED, 0.5, 0.25, 5)
+	for i, t in ipairs({ 0.75, 1.0, 1.25, 1.5 }) do
+		M:at(t, function(M)
+			local c = F(M, 4, 2.5 + i * 0.4)
+			local d = V3(0, 1, 0)
+			laser(c - d * 7, c + d * 7, i % 2 == 0 and WHT or RED, 1.3, 0.28)
+			hoop(face(c, LK(M)), RED, 2, 12 + i * 2, 0.3, 10)
+			E(c, { color = RED, n = 14, speed = 26, s0 = 0.9, life = 0.4, drag = 3 })
+			SND.slashHeavy(0.6 + i * 0.1, 0.9 + i * 0.1)
+			shake(0.3 + i * 0.1, 0.15)
+		end)
+	end
+	M:at(1.75, function(M)
+		local g = GP(M, 4)
+		bang(g, RED, 14, { ground = true, rocks = 14, core = WHT, snd = "crunch" })
+		shake(1.3, 0.5) fov(6, 0.4)
+	end)
+end)
+
+reg("Sukuna", "base", 3, { dur = 1.3, commit = 0.55, fit = 1.0, lock = 0.9 }, function(M) -- Pinpoint Cut: dash, kick, then the rising cut
+	M:ghosts(0.02, 0.3, RED, 0.04)
+	M:at(0.02, function(M) streak(M.r, RED, 14, 1) SND.launch(0.7, 1.3) end)
+	M:limb(0.25, 0.4, "RF", ORANGE, 0.8, 0.2)
+	M:at(0.32, function(M) local p = F(M, 3.5, 0) hoop(face(p, LK(M)), ORANGE, 2, 14, 0.3, 12) burst(p, ORANGE, 5, 0.25) SND.punch(0.7, 1) end)
+	M:limb(0.45, 0.7, "R", RED, 0.5, 0.25, 6)
+	M:at(0.55, function(M)
+		local c, look = F(M, 3.5, 1), LK(M)
+		local up = (look + V3(0, 1.4, 0)).Unit
+		flameCut(c + up * 2, up, RED, 9)
+		arc(F(M, 3.5, 2), look, math.rad(90), WHT, 5, -1.5, 1.2, 0.2, 1.5)
+		hoop(face(c, up), RED, 2, 18, 0.35, 12)
+		SND.slashHeavy(1, 0.85) shake(0.7, 0.25)
+	end)
+end)
+
+reg("Sukuna", "base", 4, { dur = 3, commit = 3, fit = 2.6, base = false }, function(M) -- Split Second Counter: a red parry circle; the dash-behind lands only when you are hit
+	M:at(0.05, function(M) SND.swing(0.6, 0.7) hoop(CF(GP(M, 0)), RED, 3, 18, 0.5, 14) end)
+	M:stance(0.05, 2.6, RED, 22)
+	M:span(0.05, 2.6, function(a, M) if math.random() < 0.15 then hoop(CF(GP(M, 0)), a < 0.8 and RED or WHT, 12, 4, 0.4 * M.scale, 8) end end)
+	M:onHurt(function(M)
+		M:resolve(1.6)
+		local p0 = M.r.Position
+		flash(WHT, 0.5, 0.3)
+		for k = 1, 8 do cut(F(M, rnd(-2, 6), rnd(0, 3), rnd(-4, 4)), k % 2 == 0 and RED or WHT, rnd(8, 14), 0.6, 0.3) end
+		SND.slashHeavy(1, 0.8)
+		M:at(M.pos + 0.18, function(M) -- the dash behind and the sheath
+			laser(p0, M.r.Position, RED, 1.2, 0.3)
+			hoop(face(M.r.Position, LK(M)), RED, 2, 20, 0.4, 14) burst(M.r.Position, WHT, 6, 0.25)
+			SND.shatter(0.8, 1) snd(S.ping, 0.5, 2, "wide") shake(0.8, 0.3)
+		end)
+	end)
+end)
+
+reg("Sukuna", "ult", 1, { dur = 7, commit = 5.8, fit = 7 }, function(M) -- Sunset: short wind-up, four flaming slashes that drive you forward, sword planted, explosion
+	M:cine("Sukuna", 1)
+	M:at(0.05, function(M) banner("SUNSET", ORANGE, 1.6) SND.charge(0.8 * M.scale, 1, M) end)
+	M:stance(0.05, 0.85, ORANGE, 40)
+	M:ghosts(0.9, 3.0, ORANGE, 0.06)
+	M:limb(0.85, 3.0, "R", ORANGE, 0.7, 0.28, 6)
+	for i, t in ipairs({ 0.95, 1.55, 2.15, 2.75 }) do
+		M:at(t, function(M)
+			local c, look = F(M, 4, 1.8), LK(M)
+			local rt = M.r.CFrame.RightVector
+			local d = (i % 2 == 0) and (rt + V3(0, 0.8, 0)) or (-rt + V3(0, 0.8, 0))
+			flameCut(c, d.Unit, ORANGE, 8)
+			arc(F(M, 3.5, 2), look, math.rad(i * 35), RED, 5, -1.4, 1.4, 0.2, 1.4)
+			streak(M.r, ORANGE, 10, 1)
+			hoop(face(c, look), ORANGE, 2, 16, 0.35, 12) burst(c, ORANGE, 6, 0.3)
+			SND.slashHeavy(0.9, 0.8 + i * 0.1) shake(0.5, 0.2)
+		end)
+	end
+	M:at(3.9, function(M) -- sword into the chest
+		local c = F(M, 3.5, 1.2)
+		bang(c, ORANGE, 7, { snd = "crunch" })
+		seg(c + V3(0, 6, 0), c - V3(0, 1, 0), WHT, 1.4, 0.4, 0.4)
+		SND.crunch(1, 0.8)
+	end)
+	M:every(4.0, 5.7, 10, function(M, i) -- the burn builds around the sword
+		local c = F(M, 3.5, 0.5)
+		hoop(CF(GP(M, 3.5)), i % 2 == 0 and ORANGE or RED, 4, 6 + i * 1.8, 0.35 * M.scale, 10)
+		E(c, { tex = T_FIRE, color = ColorSequence.new(Color3.fromRGB(255, 225, 100), Color3.fromRGB(255, 70, 10)), n = 12, speed = 18, s0 = 2.2, s1 = 0, life = 0.7, accel = V3(0, 14, 0) })
+		shake(0.1 + i * 0.03, 0.15)
+		snd(S.thump, 0.3 + i * 0.04, 0.6 + i * 0.07, "deep")
+	end)
+	M:at(5.8, function(M)
+		local c = F(M, 3.5, 1.2)
+		bang(c, ORANGE, 26, { core = WHT, ground = true, pillar = true, rocks = 22, snd = "mega" })
+		flame(c, 8, 40) flash(ORANGE, 0.6, 0.3) shake(2.2, 0.9) fov(12, 0.8)
+	end)
+end)
+
+reg("Sukuna", "ult", 2, { dur = 2.3, commit = 1.15, fit = 1.8 }, function(M) -- Solar Cleave: a straight rush that carries everything, ended by one diagonal thrust
+	M:cine("Sukuna", 2)
+	M:at(0.05, function(M) banner("SOLAR CLEAVE", RED, 1.2) SND.charge(0.25, 1, M) end)
+	M:ghosts(0.3, 1.15, RED, 0.04)
+	M:limb(0.3, 1.3, "R", RED, 0.7, 0.3, 6)
+	M:at(0.3, function(M)
+		local a, look = M.r.Position - V3(0, 2.5, 0), LK(M)
+		local len = rayEnd(nil, CFrame.lookAt(M.r.Position, M.r.Position + look), 46)
+		M:sweep(M.pos, M.pos + 0.8, a, a + look * len, RED, 3)
+		M:every(M.pos, M.pos + 0.8, 8, function(M, i, f) hoop(CF(a + look * (len * f)), i % 2 == 0 and RED or ORANGE, 3, 16, 0.3, 10) dust(a + look * (len * f), 3) end)
+		SND.launch(1, 1.1) snd(S.rocket, 0.6, 1.3, "echo")
+	end)
+	M:at(1.15, function(M) -- the thrust
+		local c, look = F(M, 5, 1.5), LK(M)
+		local d = (look + V3(0, -0.7, 0)).Unit
+		laser(c - d * 10, c + d * 14, WHT, 3, 0.4)
+		bang(c + d * 8, RED, 15, { ground = true, pillar = true, rocks = 14, core = WHT })
+		SND.slashHeavy(1.2, 0.7) flash(RED, 0.3, 0.4) shake(1.4, 0.5)
+	end)
+end)
+
+reg("Sukuna", "ult", 3, { dur = 6.5, commit = 5, fit = 6.5 }, function(M) -- Sunrise: stance, rush and kick, a storm of flame cuts on the falling target, sheathe, detonation
+	M:cine("Sukuna", 3)
+	M:at(0.05, function(M) banner("SUNRISE", GOLD, 1.6) hoop(CF(GP(M, 0)), GOLD, 3, 24, 0.6, 14) end)
+	M:stance(0.05, 0.9, GOLD, 30)
+	M:ghosts(0.95, 1.3, GOLD, 0.04)
+	M:at(0.95, function(M) streak(M.r, GOLD, 16, 1.2) SND.launch(0.8, 1.3) end)
+	M:limb(1.05, 1.4, "RF", GOLD, 1, 0.25)
+	M:at(1.35, function(M) -- kick launches the target high
+		local p = F(M, 3.5, 0)
+		bang(p, GOLD, 8, { ground = true, snd = "punch" })
+		seg(p, p + V3(0, 40, 0), GOLD, 3, 0.5, 0.5)
+		fov(-5, 0.3)
+	end)
+	M:limb(1.7, 4.1, "R", ORANGE, 0.6, 0.25, 6)
+	M:every(1.7, 4.1, 22, function(M, i) -- the strikes land on the falling target, higher then lower
+		local c = F(M, 4, 4 + 8 * (1 - (i / 22)) + rnd(-1, 1), rnd(-1, 1))
+		local d = V3(rnd(-1, 1), rnd(-0.6, 1), rnd(-1, 1)).Unit
+		flameCut(c, d, i % 2 == 0 and ORANGE or GOLD, rnd(5, 8))
+		snd(S.slash, 0.5, 1 + (i % 6) * 0.1, "bright")
+		if i % 5 == 0 then shake(0.4, 0.15) end
+	end)
+	M:at(4.7, function(M) -- sheathing
+		hoop(CF(GP(M, 0)), GOLD, 3, 20, 0.5, 14) SND.shatter(0.8, 1.1) snd(S.ping, 0.6, 1.8, "wide")
+	end)
+	M:at(5, function(M)
+		local c = F(M, 4, 5)
+		bang(c, ORANGE, 24, { core = WHT, pillar = true, rocks = 16, snd = "mega" })
+		flame(c, 8, 40) flash(GOLD, 0.6, 0.3) shake(2, 0.9)
+	end)
+end)
+
+reg("Sukuna", "ult", 4, { dur = 5.2, commit = 2.6, fit = 5.2 }, function(M) -- Atomic Slash: a long calm stance gathers light, a single cut splits the air, then the chain of explosions
+	M:cine("Sukuna", 4)
+	M:at(0.05, function(M) banner("ATOMIC SLASH", WHT, 2.2) SND.charge(2.5 * M.scale, 1.2, M) end)
+	M:at(0.2, function(M) castCircle(M.r, WHT, 16, 2.3 * M.scale) end)
+	M:every(0.2, 2.4, 12, function(M, i, a)
+		E(M.r.Position, { color = WHT, n = 10, speed = -18, s0 = 0.9, life = 0.5, drag = 0 })
+		hoop(CF(GP(M, 0)), i % 2 == 0 and WHT or RED, 18 - a * 12, 3, 0.4 * M.scale, 8)
+		shake(0.06 + a * 0.2, 0.12)
+	end)
+	M:limb(2.3, 2.9, "R", WHT, 0.7, 0.35, 8)
+	M:at(2.6, function(M) -- the cut
+		local c, look = F(M, 3, 1.2), LK(M)
+		flash(WHT, 0.9, 0.0)
+		laser(c - look * 6, c + look * 90, WHT, 2.2, 0.8)
+		seg(c - look * 6, c + look * 90, RED, 6, 0.1, 1.2)
+		SND.slashHeavy(1.3, 0.6) snd(S.glass, 1, 0.5, "wide")
+		fov(-14, 0.6)
+	end)
+	for k = 1, 6 do -- explosions run down the line, one after another
+		M:at(2.9 + k * 0.22, function(M)
+			local p = F(M, 8 + k * 10, 0.5)
+			bang(p, k % 2 == 0 and ORANGE or WHT, 6 + k * 2.2, { ground = k > 3, core = WHT, snd = k == 6 and "mega" or "boom" })
+			shake(0.4 + k * 0.15, 0.3)
+		end)
+	end
+	M:at(4.4, function(M) flash(WHT, 0.6, 0.5) end)
+end)
+
+
+-- ===================== SAIYAN (on Destructive Cyborg) =====================
+-- real timings: M1 starts in 13 frames (slow swing). Machine Gun Blows = advancing barrage, Ignition Burst = dash then front blast,
+-- Blitz Shot = projectile (chargeable), Jet Dive = high leap then dive kick. Ult moves: Thunder Kick, Speedblitz Dropkick, Flamewave Cannon, Incinerate.
+SETS.Saiyan.m1 = function() end
+SETS.Saiyan.bcd = { 0.42, 15, 17, 25, 17.5 }
+SETS.Saiyan.ucd = { 0.42, 17, 20, 15, 60 }
+local KI_FIRE = ColorSequence.new(Color3.fromRGB(255, 235, 140), Color3.fromRGB(255, 80, 10))
+
+reg("Saiyan", "base", 1, { dur = 1.9, commit = 1.3, fit = 1.6, lock = 1.5 }, function(M) -- Machine Gun Blows: ki flashes at every punch while you advance
+	M:ghosts(0.1, 1.2, GOLD, 0.08)
+	M:limb(0.1, 1.3, "R", GOLD, 0.7, 0.18):limb(0.1, 1.3, "L", CYAN, 0.7, 0.18)
+	M:every(0.15, 1.2, 16, function(M, i)
+		local c = F(M, 3.8 + (i % 3) * 0.4, 1.4 + (i % 2) * 0.4, (i % 2 == 0) and 1 or -1)
+		burst(c, i % 3 == 0 and CYAN or GOLD, 4, 0.18)
+		E(c, { color = WHT, n = 6, speed = 22, s0 = 0.8, life = 0.3, drag = 3 })
+		snd(S.thump, 0.4, 1.3 + (i % 4) * 0.1, "deep") snd(S.snap, 0.3, 1.6, "bright")
+		if i % 4 == 0 then shake(0.25, 0.1) end
+	end)
+	M:at(1.3, function(M) -- the last blow flings the target
+		local c, look = F(M, 4.5, 1.4), LK(M)
+		bang(c, GOLD, 10, { core = WHT, ground = true, snd = "punch" })
+		laser(c, c + look * 24, GOLD, 2.2, 0.25)
+		radial(c, GOLD, 16, 16, 0.7, 0.35) fov(-5, 0.3)
+	end)
+end)
+
+reg("Saiyan", "base", 2, { dur = 1.4, commit = 0.55, fit = 1.0, lock = 1.0 }, function(M) -- Ignition Burst: red dash, then the flame blast in front
+	M:ghosts(0.05, 0.45, RED, 0.05)
+	M:at(0.05, function(M)
+		streak(M.r, RED, 12, 1.2) SND.launch(0.7, 1.2)
+		E(M.r.Position - V3(0, 2, 0), { tex = T_FIRE, color = KI_FIRE, n = 14, speed = 16, s0 = 2.2, s1 = 0, life = 0.5, accel = V3(0, 8, 0) })
+	end)
+	M:at(0.45, function(M) -- the blast winds up in the palms
+		local c = F(M, 3, 1.4)
+		hoop(face(c, LK(M)), ORANGE, 8, 2, 0.15 * M.scale, 12)
+		E(c, { color = ORANGE, n = 20, speed = -26, s0 = 1, life = 0.3 })
+	end)
+	M:at(0.55, function(M)
+		local c, look = F(M, 4, 1.4), LK(M)
+		E(c, { tex = T_FIRE, color = KI_FIRE, n = 60, dir = look, spread = 28, speed = 60, s0 = 4.5, s1 = 0, life = 0.7, accel = V3(0, 6, 0) })
+		hoop(face(c + look * 3, look), ORANGE, 3, 30, 0.45, 18)
+		hoop(face(c + look * 6, look), WHT, 3, 22, 0.4, 12)
+		laser(c, c + look * 22, ORANGE, 3.2, 0.3)
+		bang(c + look * 9, ORANGE, 11, { core = WHT, ground = true, snd = "boom" })
+		shake(1, 0.35) flash(ORANGE, 0.25, 0.55)
+	end)
+end)
+
+reg("Saiyan", "base", 3, { dur = 1.6, commit = 0.7, fit = 1.2, lock = 1.0 }, function(M) -- Blitz Shot: palms charge, then the shot leaves exactly on release
+	local h = {}
+	M:at(0.05, function(M) SND.charge(0.6 * M.scale, 0.8, M) end)
+	M:charge(h, 0.05, 0.65, CYAN, 0.6, 2.8, function() return F(M, 3, 1.5) end, WHT)
+	M:at(0.7, function(M)
+		local c, look = F(M, 3, 1.5), LK(M)
+		if h.O then h.O.fade(0.06) end
+		snd(S.rocket, 1, 1.1, "echo") SND.zap(0.9, 0.8)
+		hoop(face(c, look), CYAN, 2, 18, 0.3, 12)
+		projectile(CFrame.lookAt(c, c + look), CYAN, 3.4, 90, 0.5, function(p)
+			bang(p, CYAN, 12, { core = WHT, ground = true, rocks = 8 })
+			radial(p, CYAN, 20, 20, 0.9, 0.45) shake(1, 0.4)
+		end)
+	end)
+end)
+
+reg("Saiyan", "base", 4, { dur = 2.0, commit = 1.2, fit = 1.7, lock = 1.6 }, function(M) -- Jet Dive: jets under the feet on the way up, a hover, then a dive that ends exactly where you land
+	M:at(0.05, function(M) SND.launch(0.9, 1) hoop(CF(GP(M, 0)), ORANGE, 3, 20, 0.4, 14) dust(GP(M, 0), 4) end)
+	M:ghosts(0.1, 0.7, ORANGE, 0.07)
+	M:span(0.05, 0.8, function(a, M) E(M.r.Position - V3(0, 2.6, 0), { tex = T_FIRE, color = KI_FIRE, n = 3, dir = V3(0, -1, 0), spread = 15, speed = 26, s0 = 2.2, s1 = 0, life = 0.4 }) end)
+	M:at(0.85, function(M) hoop(CF(M.r.Position), ORANGE, 3, 18, 0.4, 12) SND.charge(0.4 * M.scale, 0.7, M) end) -- the hover
+	M:ghosts(0.95, 1.2, RED, 0.04)
+	M:at(0.95, function(M) streak(M.r, RED, 18, 1.4) snd(S.whoosh, 0.9, 1.4, "wide") end)
+	M:at(1.2, function(M)
+		local g = GP(M, 0)
+		bang(g, ORANGE, 15, { core = WHT, ground = true, pillar = true, rocks = 14, snd = "crunch" })
+		flame(g + V3(0, 1, 0), 6, 30)
+		flash(ORANGE, 0.3, 0.45) shake(1.5, 0.5) fov(7, 0.5)
+	end)
+end)
+
+reg("Saiyan", "ult", 1, { dur = 2.3, commit = 1.4, fit = 2.0 }, function(M) -- Thunder Kick: lightning gathers on the leg, the kick, then the follow-ups
+	M:cine("Saiyan", 1)
+	M:at(0.05, function(M) banner("THUNDER KICK", GOLD, 1.3) SND.charge(0.4, 1, M) end)
+	M:ghosts(0.2, 0.55, GOLD, 0.04)
+	M:every(0.1, 0.55, 5, function(M) zap(M.r.Position + V3(rnd(-3, 3), 3, rnd(-3, 3)), M.r.Position - V3(0, 2.5, 0) + V3(rnd(-1, 1), 0, rnd(-1, 1)), CYAN, 0.35, 0.15, 6) SND.zap(0.4, 1.2) end)
+	M:limb(0.25, 1.5, "RF", GOLD, 1.2, 0.3)
+	M:at(0.55, function(M) local p = F(M, 3.5, 0.8) hoop(face(p, LK(M)), GOLD, 2, 22, 0.4, 14) bang(p, GOLD, 9, { snd = "punch" }) zap(p + V3(0, 8, 0), p, CYAN, 0.6, 0.25, 8) end)
+	for _, t in ipairs({ 0.85, 1.1 }) do M:at(t, function(M) local p = F(M, 3.8, 1.2) burst(p, GOLD, 6, 0.25) zap(p + V3(rnd(-6, 6), 6, 0), p, WHT, 0.5, 0.2, 6) SND.punch(0.6, 1.2) shake(0.5, 0.15) end) end
+	M:at(1.4, function(M)
+		local c, look = F(M, 5, 1.2), LK(M)
+		bang(c, GOLD, 16, { core = WHT, ground = true, pillar = true, rocks = 12, snd = "mega" })
+		for _ = 1, 6 do zap(c + V3(rnd(-4, 4), 14, rnd(-4, 4)), c, CYAN, 0.7, 0.3, 8) end
+		laser(c, c + look * 30, GOLD, 3, 0.3) flash(GOLD, 0.4, 0.3) shake(1.6, 0.6)
+	end)
+end)
+
+reg("Saiyan", "ult", 2, { dur = 2.9, commit = 1.7, fit = 2.5 }, function(M) -- Speedblitz Dropkick: afterimages close the distance, then the huge dropkick
+	M:cine("Saiyan", 2)
+	M:at(0.05, function(M) banner("SPEEDBLITZ", CYAN, 1.3) SND.launch(0.8, 1.2) end)
+	M:ghosts(0.2, 1.1, CYAN, 0.04)
+	M:limb(0.2, 1.2, "R", CYAN, 0.7, 0.2)
+	M:every(0.25, 1.1, 8, function(M, i) streak(M.r, i % 2 == 0 and CYAN or GOLD, 10, 0.9) hoop(face(F(M, 3, 1.2), LK(M)), CYAN, 2, 12, 0.25, 8) snd(S.thump, 0.4, 1.2 + i * 0.05, "deep") snd(S.whoosh, 0.4, 1.6, "wide") end)
+	M:at(1.2, function(M) SND.charge(0.45 * M.scale, 1, M) E(M.r.Position, { color = GOLD, n = 40, speed = -30, s0 = 1, life = 0.4 }) end)
+	M:limb(1.3, 1.9, "RF", GOLD, 1.4, 0.35)
+	M:ghosts(1.3, 1.7, GOLD, 0.03)
+	M:at(1.35, function(M) local c, look = F(M, 3, 1.5), LK(M) laser(c - look * 10, c + look * 18, GOLD, 3.2, 0.35) snd(S.rocket, 1, 1, "echo") end)
+	M:at(1.7, function(M)
+		local c = F(M, 5, 1)
+		bang(c, GOLD, 20, { core = WHT, ground = true, pillar = true, rocks = 18, snd = "mega" })
+		radial(c, CYAN, 24, 26, 1, 0.5) flash(GOLD, 0.5, 0.25) shake(2, 0.7) fov(10, 0.6)
+	end)
+end)
+
+reg("Saiyan", "ult", 3, { dur = 3.4, commit = 1.2, fit = 3.0 }, function(M) -- Flamewave Cannon: the wave is held exactly as long as the cannon fires
+	M:cine("Saiyan", 3)
+	local h = {}
+	M:at(0.05, function(M) banner("FLAMEWAVE CANNON", ORANGE, 1.6) SND.charge(1.1 * M.scale, 1.2, M) end)
+	M:charge(h, 0.1, 1.2, ORANGE, 0.8, 4.2, function() return F(M, 3, 1.5) end, WHT)
+	local beamP, beamC
+	M:at(1.25, function(M)
+		if h.O then h.O.fade(0.1) end
+		beamP = M:own(part(K, V3(5, 5, 1), ORANGE, M.r.CFrame, 0.25, 6))
+		beamC = M:own(part(K, V3(2.2, 2.2, 1), WHT, M.r.CFrame, 0, 6))
+		hum(S.rocket, 1, 0.7, 0.9, 1.7 * M.scale, M) hum(S.bass, 0.8, 0.6, 0.8, 1.7 * M.scale, M)
+		SND.mega(1, 0.8)
+	end)
+	M:span(1.25, 2.95, function(a, M)
+		if not beamP then return end
+		local cf0 = M.r.CFrame * CF(0, 1.5, -3)
+		local L = rayEnd(nil, cf0, 90)
+		local w = 1 + math.sin(a * math.pi) * 0.4 -- swells in the middle
+		beamP.Size, beamC.Size = V3(5 * w, 5 * w, L), V3(2.2 * w, 2.2 * w, L)
+		beamP.CFrame, beamC.CFrame = cf0 * CF(0, 0, -L / 2), cf0 * CF(0, 0, -L / 2)
+		local tip = (cf0 * CF(0, 0, -L)).Position
+		E(tip, { tex = T_FIRE, color = KI_FIRE, n = 3, speed = 20, s0 = 4, s1 = 0, life = 0.5, accel = V3(0, 10, 0) })
+		if math.random() < 0.3 then dust(V3(tip.X, M.r.Position.Y - 2.9, tip.Z), 5) end
+		if math.random() < 0.25 then hoop(face((cf0 * CF(0, 0, -L * math.random())).Position, cf0.LookVector), ORANGE, 3, 14, 0.25, 8) end
+		shake(0.35, 0.1)
+	end, function()
+		if beamP then tween(beamP, 0.2, { Transparency = 1, Size = V3(0.1, 0.1, beamP.Size.Z) }) tween(beamC, 0.15, { Transparency = 1 }) end
+		local cf0 = M.r.CFrame * CF(0, 1.5, -3)
+		bang((cf0 * CF(0, 0, -rayEnd(nil, cf0, 90))).Position, ORANGE, 18, { core = WHT, ground = true, rocks = 14, snd = "mega" })
+	end)
+end)
+
+reg("Saiyan", "ult", 4, { dur = 6, commit = 3.6, fit = 5.5 }, function(M) -- Incinerate: a small sun builds above you for the whole charge, then goes off
+	M:cine("Saiyan", 4)
+	local h = {}
+	M:at(0.05, function(M) banner("INCINERATE", RED, 2.2) SND.charge(3.4 * M.scale, 1.4, M, S.bass) end)
+	M:at(0.2, function(M) castCircle(M.r, ORANGE, 22, 3.3 * M.scale) end)
+	M:charge(h, 0.3, 3.5, ORANGE, 2, 12, function() return M.r.Position + V3(0, 7 + 3 * math.sin(M.pos), 0) end, WHT)
+	M:every(0.4, 3.4, 14, function(M, i, a)
+		zap(M.r.Position + V3(0, 7, 0), M.r.Position + V3(rnd(-12, 12), rnd(-1, 8), rnd(-12, 12)), RED, 0.4, 0.2, 7)
+		hoop(CF(GP(M, 0)), i % 2 == 0 and ORANGE or RED, 18 - 10 * a, 4, 0.4 * M.scale, 8)
+		shake(0.1 + a * 0.5, 0.15)
+	end)
+	M:at(3.6, function(M)
+		local c = M.r.Position + V3(0, 5, 0)
+		if h.O then h.O.fade(0.3) end
+		bang(c, ORANGE, 40, { core = WHT, ground = true, pillar = true, rocks = 30, snd = "mega" })
+		for k = 1, 4 do task.delay(k * 0.12, function() hoop(CF(GP(M, 0)), k % 2 == 0 and WHT or ORANGE, 6, 90 + k * 20, 0.9, 24) end) end
+		shell(c, ORANGE, 90, 1) flame(c, 12, 60) flash(WHT, 0.9, 0.0) shake(3, 1.2) fov(16, 1)
+	end)
+	M:every(3.9, 5.6, 12, function(M) dust(GP(M, rnd(5, 40), rnd(-30, 30)), 8) flame(GP(M, rnd(5, 35), rnd(-25, 25)), 5, 10) end)
+end)
+
+-- ===================== BREATH (on Hero Hunter) =====================
+-- real timings: M1 starts in 12 frames. Flowing Water = brief wind-up, dash, 10 chest hits, launch. Whirlwind = neck grab, drag, slam.
+-- Hunter's Grasp = stomp raises a rock, grab, spin, throw. Prey's Peril = counter stance. Rampage ult moves: cutting fist, Final Hunt, rock splitting, crushed rock.
+SETS.Breath.m1 = function() end
+SETS.Breath.bcd = { 0.32, 17, 20, 15, 17 }
+SETS.Breath.ucd = { 0.32, 8.5, 42, 14, 9.5 }
+
+reg("Breath", "base", 1, { dur = 2.3, commit = 0.8, fit = 2.0, lock = 1.8 }, function(M) -- Flowing Water: wind-up, dash, ten hits (one splash per hit), launch
+	M:at(0.05, function(M) SND.water(0.6, 0.9) hoop(CF(GP(M, 0)), TEAL, 3, 16, 0.4, 12) end)
+	M:ghosts(0.3, 0.75, TEAL, 0.04)
+	M:at(0.3, function(M) streak(M.r, TEAL, 14, 1.1) SND.launch(0.6, 1.3) end)
+	M:limb(0.75, 1.65, "R", TEAL, 0.6, 0.18):limb(0.75, 1.65, "L", CYAN, 0.6, 0.18)
+	M:every(0.8, 1.55, 10, function(M, i)
+		local c = F(M, 3.6, 1.5 + (i % 2) * 0.5, (i % 2 == 0) and 0.8 or -0.8)
+		burst(c, i % 2 == 0 and TEAL or WHT, 4, 0.2)
+		hoop(face(c, LK(M)), TEAL, 1.5, 7, 0.22, 8)
+		E(c, { color = TEAL, n = 8, speed = 24, s0 = 0.8, life = 0.45, drag = 3 })
+		snd(S.thump, 0.4, 1.2 + (i % 3) * 0.1, "deep") snd(S.water, 0.25, 1.6, "wide")
+		if i % 3 == 0 then shake(0.25, 0.1) end
+	end)
+	M:at(1.7, function(M)
+		local c, look = F(M, 4.5, 1.4), LK(M)
+		bang(c, TEAL, 11, { core = WHT, ground = true, snd = "punch" })
+		arc(c, look, math.rad(90), CYAN, 6, -1.4, 1.4, 0.22, 1.8)
+		laser(c, c + look * 24, TEAL, 2.5, 0.3) SND.water(1, 0.7) fov(-5, 0.3)
+	end)
+end)
+
+reg("Breath", "base", 2, { dur = 1.9, commit = 1.1, fit = 1.6, lock = 1.4 }, function(M) -- Lethal Whirlwind: grab, a water spiral dragged along the ground, the slam
+	M:at(0.35, function(M) local p = F(M, 3, 1.8) hoop(face(p, LK(M)), TEAL, 2, 12, 0.25, 12) SND.punch(0.7, 0.9) burst(p, TEAL, 5, 0.25) end)
+	M:limb(0.3, 1.2, "R", TEAL, 0.7, 0.25)
+	M:every(0.4, 1.0, 10, function(M, i, a)
+		local g = GP(M, 3 + a * 9)
+		hoop(CF(g), i % 2 == 0 and TEAL or CYAN, 3, 9, 0.35, 12)
+		E(g + V3(0, 1, 0), { color = TEAL, n = 8, dir = V3(0, 1, 0), spread = 40, speed = 20, s0 = 1, life = 0.5, drag = 2 })
+		dust(g, 2) snd(S.water, 0.3, 1.1, "wide")
+	end)
+	M:at(1.1, function(M)
+		local g = GP(M, 12)
+		bang(g, TEAL, 15, { core = WHT, ground = true, rocks = 14, snd = "crunch" })
+		for k = 0, 4 do task.delay(k * 0.05, function() hoop(face(g + V3(0, k * 3, 0), V3(0, 1, 0)), k % 2 == 0 and TEAL or WHT, 5, 22, 0.4, 14) end) end
+		shake(1.3, 0.45) SND.water(1, 0.6)
+	end)
+end)
+
+reg("Breath", "base", 3, { dur = 1.7, commit = 1.05, fit = 1.4, lock = 1.2 }, function(M) -- Hunter's Grasp: the rock rises on the stomp, the grab spins, the throw lets go
+	M:at(0.2, function(M)
+		local g = GP(M, 3)
+		hoop(CF(g), ORANGE, 3, 20, 0.4, 14) crack(M.r, ORANGE, 12) dust(g, 4)
+		for _ = 1, 5 do local s = stone(g + V3(rnd(-2, 2), 0, rnd(-2, 2)), rnd(1, 2), 1.4) tween(s, 0.35, { CFrame = s.CFrame + V3(0, rnd(2, 5), 0) }) end
+		SND.stone(0.9, 1)
+	end)
+	M:at(0.5, function(M) burst(F(M, 3, 1.8), ORANGE, 5, 0.25) SND.punch(0.6, 0.9) end)
+	M:limb(0.5, 1.1, "L", ORANGE, 0.7, 0.3)
+	M:span(0.5, 1.05, function(a, M) -- the spin
+		local p = M.r.Position
+		E(p + V3(math.cos(a * 18) * 4, 1, math.sin(a * 18) * 4), { tex = T_FIRE, color = KI_FIRE, n = 2, speed = 4, s0 = 1.8, s1 = 0, life = 0.4 })
+		if math.random() < 0.2 then hoop(CF(p), a < 0.5 and ORANGE or TEAL, 5, 10, 0.3, 8) end
+	end)
+	M:at(1.05, function(M)
+		local c, look = F(M, 3, 1.8), LK(M)
+		SND.launch(0.9, 0.9)
+		projectile(CFrame.lookAt(c, c + look), ORANGE, 2.6, 60, 0.45, function(p)
+			bang(p, ORANGE, 11, { ground = true, rocks = 10, snd = "crunch" })
+		end)
+		hoop(face(c, look), ORANGE, 2, 18, 0.3, 12)
+	end)
+end)
+
+reg("Breath", "base", 4, { dur = 3, commit = 3, fit = 2.4, base = false }, function(M) -- Prey's Peril: a calm stance (hand at the face); the barrage and launch happen when you are hit
+	M:at(0.05, function(M) SND.swing(0.5, 0.7) hoop(CF(GP(M, 0)), TEAL, 3, 16, 0.5, 12) end)
+	M:stance(0.05, 2.3, TEAL, 20)
+	M:span(0.05, 2.3, function(a, M) if math.random() < 0.12 then hoop(CF(GP(M, 0)), TEAL, 10, 3, 0.4 * M.scale, 8) end end)
+	M:onHurt(function(M)
+		M:resolve(1.6)
+		flash(WHT, 0.4, 0.4)
+		M:limb(M.pos, M.pos + 0.7, "R", TEAL, 0.7, 0.2):limb(M.pos, M.pos + 0.7, "L", CYAN, 0.7, 0.2)
+		for i = 1, 6 do
+			M:at(M.pos + 0.1 + i * 0.07, function(M)
+				local c = F(M, 3.5, 1.5, (i % 2 == 0) and 1 or -1)
+				burst(c, i % 2 == 0 and TEAL or WHT, 4, 0.2) hoop(face(c, LK(M)), TEAL, 1.5, 8, 0.2, 8)
+				snd(S.thump, 0.4, 1.2 + i * 0.05, "deep") shake(0.2, 0.1)
+			end)
+		end
+		M:at(M.pos + 0.65, function(M)
+			local c = F(M, 4, 1.5)
+			bang(c, TEAL, 12, { core = WHT, ground = true, snd = "punch" })
+			laser(c, c + LK(M) * 26, TEAL, 2.4, 0.3) SND.water(1, 0.7)
+		end)
+	end)
+end)
+
+reg("Breath", "ult", 1, { dur = 2.6, commit = 1.7, fit = 2.2 }, function(M) -- Water Stream Cutting Fist: fast punches end in the slam
+	M:cine("Breath", 1)
+	M:at(0.05, function(M) banner("WATER STREAM CUTTING FIST", TEAL, 1.5) SND.water(0.9, 0.8) end)
+	M:limb(0.2, 1.6, "R", TEAL, 0.8, 0.18):limb(0.2, 1.6, "L", CYAN, 0.8, 0.18)
+	M:ghosts(0.2, 1.5, TEAL, 0.06)
+	M:every(0.25, 1.5, 18, function(M, i)
+		local c = F(M, 3.6, 1.5 + (i % 3) * 0.4, (i % 2 == 0) and 1 or -1)
+		burst(c, i % 2 == 0 and TEAL or WHT, 4, 0.18)
+		E(c, { color = TEAL, n = 8, speed = 24, s0 = 0.8, life = 0.4, drag = 3 })
+		snd(S.thump, 0.4, 1.3 + (i % 4) * 0.1, "deep") snd(S.water, 0.2, 1.7, "wide")
+		if i % 4 == 0 then shake(0.3, 0.1) hoop(face(c, LK(M)), TEAL, 2, 10, 0.25, 8) end
+	end)
+	M:at(1.7, function(M)
+		local g = GP(M, 4.5)
+		bang(g, TEAL, 20, { core = WHT, ground = true, pillar = true, rocks = 20, snd = "mega" })
+		for k = 0, 3 do task.delay(k * 0.06, function() hoop(CF(g), k % 2 == 0 and TEAL or WHT, 4, 50 + k * 8, 0.7, 20) end) end
+		flash(TEAL, 0.45, 0.35) shake(2, 0.7) fov(8, 0.5)
+	end)
+end)
+
+reg("Breath", "ult", 2, { dur = 3.3, commit = 2.2, fit = 2.9 }, function(M) -- The Final Hunt: spin, leg slam, the target is held spinning, a leap, the shockwave slam
+	M:cine("Breath", 2)
+	M:at(0.05, function(M) banner("THE FINAL HUNT", ORANGE, 1.6) SND.charge(0.5, 1, M) end)
+	M:span(0.05, 0.55, function(a, M) local p = M.r.Position hoop(CF(p), a < 0.5 and ORANGE or RED, 6, 6 + a * 8, 0.2, 8) E(p + V3(math.cos(a * 24) * 3, 0, math.sin(a * 24) * 3), { tex = T_FIRE, color = KI_FIRE, n = 2, speed = 3, s0 = 2, s1 = 0, life = 0.4 }) end)
+	M:limb(0.3, 0.65, "RF", ORANGE, 1.4, 0.3)
+	M:at(0.6, function(M) local g = GP(M, 3.5) bang(g, ORANGE, 12, { ground = true, rocks = 8, snd = "crunch" }) shake(1, 0.35) end)
+	M:every(0.7, 1.5, 8, function(M, i) -- the target hangs and spins
+		local c = F(M, 3.5, 5 + 0.2 * i)
+		hoop(CF(c) * CFrame.Angles(0.4 * i, i, 0), i % 2 == 0 and ORANGE or WHT, 7, 9, 0.5, 10)
+		E(c, { color = ORANGE, n = 8, speed = 12, s0 = 0.9, life = 0.5, drag = 2 })
+		snd(S.snap, 0.3, 1 + i * 0.05, "bright")
+	end)
+	M:ghosts(1.5, 2.1, ORANGE, 0.05)
+	M:at(1.5, function(M) streak(M.r, ORANGE, 14, 1.4) SND.launch(0.9, 1) end)
+	M:at(2.2, function(M)
+		local g = GP(M, 3.5)
+		bang(g, ORANGE, 24, { core = WHT, ground = true, pillar = true, rocks = 24, snd = "mega" })
+		for k = 0, 3 do task.delay(k * 0.07, function() hoop(CF(g), k % 2 == 0 and ORANGE or RED, 4, 60 + k * 12, 0.8, 22) end) end
+		flame(g + V3(0, 1, 0), 8, 40) flash(ORANGE, 0.5, 0.3) shake(2.2, 0.8) fov(10, 0.6)
+	end)
+end)
+
+reg("Breath", "ult", 3, { dur = 2.1, commit = 0.6, fit = 1.8 }, function(M) -- Rock Splitting Fist: a two-handed chop splits the air, then the two-fist shove
+	M:cine("Breath", 3)
+	M:at(0.05, function(M) banner("ROCK SPLITTING FIST", GOLD, 1.4) end)
+	M:stance(0.05, 0.5, GOLD, 30)
+	M:limb(0.35, 0.75, "R", GOLD, 1, 0.3):limb(0.35, 0.75, "L", GOLD, 1, 0.3)
+	M:at(0.55, function(M)
+		local c, look = F(M, 3.5, 3), LK(M)
+		laser(c + V3(0, 6, 0), c - V3(0, 4, 0), WHT, 2.4, 0.35)
+		bang(F(M, 4, 0.5), GOLD, 13, { core = WHT, ground = true, rocks = 14, pillar = true, snd = "crunch" })
+		hoop(face(c, look), GOLD, 2, 28, 0.4, 16) shake(1.4, 0.45) fov(-6, 0.3)
+	end)
+	M:limb(1.0, 1.4, "R", ORANGE, 0.9, 0.25):limb(1.0, 1.4, "L", ORANGE, 0.9, 0.25)
+	M:at(1.15, function(M)
+		local c, look = F(M, 4, 1.5), LK(M)
+		bang(c, ORANGE, 14, { core = WHT, ground = true, snd = "punch" })
+		E(c, { color = ORANGE, n = 50, dir = look, spread = 30, speed = 60, s0 = 1.2, life = 0.5, drag = 2 })
+		laser(c, c + look * 34, ORANGE, 3, 0.3) shake(1.3, 0.4)
+	end)
+end)
+
+reg("Breath", "ult", 4, { dur = 2.5, commit = 1.6, fit = 2.1 }, function(M) -- Crushed Rock: wind-up, a dash with the punch, the grab, the head-first slam
+	M:cine("Breath", 4)
+	local h = {}
+	M:at(0.05, function(M) banner("CRUSHED ROCK", ORANGE, 1.4) SND.charge(0.5 * M.scale, 1, M) end)
+	M:charge(h, 0.05, 0.55, ORANGE, 0.5, 2.2, function() return F(M, 2.4, 1.5, 0.6) end)
+	M:ghosts(0.6, 1.0, ORANGE, 0.04)
+	M:at(0.6, function(M) if h.O then h.O.fade(0.05) end streak(M.r, ORANGE, 18, 1.4) SND.launch(1, 1.1) end)
+	M:limb(0.6, 1.1, "R", ORANGE, 1, 0.3)
+	M:at(1.0, function(M) local c = F(M, 3.6, 1.6) bang(c, ORANGE, 9, { core = WHT, snd = "punch" }) hoop(face(c, LK(M)), WHT, 2, 20, 0.35, 12) fov(-5, 0.3) end)
+	M:at(1.25, function(M) local c = F(M, 3, 5) hoop(CF(c), ORANGE, 4, 14, 0.4, 12) SND.launch(0.6, 1.1) end) -- the grab behind the target
+	M:at(1.6, function(M)
+		local g = GP(M, 3.5)
+		bang(g, ORANGE, 22, { core = WHT, ground = true, pillar = true, rocks = 22, snd = "mega" })
+		for k = 0, 3 do task.delay(k * 0.06, function() hoop(CF(g), k % 2 == 0 and ORANGE or WHT, 4, 56 + k * 9, 0.7, 20) end) end
+		flash(ORANGE, 0.45, 0.3) shake(2, 0.7) fov(8, 0.5)
+	end)
+end)
+
+
+-- ===================== ESPER (on Wild Psychic) =====================
+-- real timings: M1 starts in 9 frames (the fastest in the game). Crushing Pull = a wave that drags the target in, Windstorm Fury = spin then a slow tornado,
+-- Stone Coffin = two rocks rise and crush (stays about 8 s if it misses), Expulsive Push = about one second of flight. Berserk ult moves: Cosmic Strike, Ricochet, Terrible Tornado, Sky Snatcher.
+SETS.Esper.m1 = function() end
+SETS.Esper.bcd = { 0.24, 22, 20, 25, 19 }
+SETS.Esper.ucd = { 0.24, 30, 15, 100, 17 }
+
+reg("Esper", "base", 1, { dur = 1.4, commit = 0.35, fit = 1.0, lock = 0.9 }, function(M) -- Crushing Pull: rings rush inward along the wave, the target arrives with the slam
+	M:limb(0.05, 0.4, "R", GRN, 0.7, 0.25)
+	M:at(0.15, function(M) local c = F(M, 2.5, 1.8) hoop(face(c, LK(M)), GRN, 2, 9, 0.2, 12) SND.zap(0.6, 0.8) end)
+	M:every(0.25, 0.7, 6, function(M, i, a) -- the wave: rings travel from far to you
+		local look = LK(M)
+		local d = lerp(26, 3, a)
+		hoop(face(F(M, d, 1.5), look), i % 2 == 0 and GRN or WHT, 14 - a * 8, 3, 0.25 * M.scale, 10)
+		E(F(M, d, 1.5), { color = GRN, n = 8, speed = -16, s0 = 0.9, life = 0.35 })
+	end)
+	M:at(0.75, function(M)
+		local c = F(M, 3.2, 1.5)
+		bang(c, GRN, 8, { core = WHT, snd = "punch" })
+		zap(F(M, 22, 1.5), c, GRN, 0.5, 0.25, 10) shake(0.6, 0.25)
+	end)
+end)
+
+reg("Esper", "base", 2, { dur = 3, commit = 0.5, fit = 2.6, lock = 2.0 }, function(M) -- Windstorm Fury: spin, then a tornado that really travels forward and bursts upward when it ends
+	local tw
+	M:span(0.02, 0.5, function(a, M) hoop(CF(M.r.Position - V3(0, 1, 0)), GRN, 6 + a * 4, 9, 0.2, 8) end)
+	M:at(0.05, function(M) SND.swing(0.7, 0.7) end)
+	M:limb(0.05, 0.55, "R", GRN, 0.8, 0.3)
+	local look0
+	M:at(0.5, function(M) look0 = LK(M) tw = { p = GP(M, 4) } SND.launch(0.8, 0.7) snd(S.bass, 0.5, 0.9, "wide") hum(S.whoosh, 0.7, 0.6, 0.9, 1.8 * M.scale, M) end)
+	M:span(0.5, 2.3, function(a, M) -- the tornado: stacked spinning hoops that drift forward
+		if not tw then return end
+		local base = tw.p + look0 * (a * 16)
+		for k = 0, 5 do
+			local y = k * 2.2
+			local s = 3 + k * 1.2
+			if math.random() < 0.35 then hoop(CF(base + V3(0, y, 0)) * CFrame.Angles(0, a * 20 + k, 0), k % 2 == 0 and GRN or WHT, s, s + 3, 0.28, 8) end
+		end
+		E(base + V3(0, 1, 0), { color = GRN, n = 3, dir = V3(0, 1, 0), spread = 25, speed = 24, s0 = 1, life = 0.6, drag = 1 })
+		smoke(base, 4, 1, ColorSequence.new(Color3.fromRGB(70, 120, 90), Color3.fromRGB(20, 40, 30)))
+	end)
+	M:at(2.3, function(M)
+		if not tw then return end
+		local base = tw.p + look0 * 16
+		seg(base, base + V3(0, 50, 0), GRN, 8, 1, 0.6) seg(base, base + V3(0, 50, 0), WHT, 3, 0.5, 0.45)
+		bang(base + V3(0, 2, 0), GRN, 12, { core = WHT, ground = true, pillar = true, snd = "boom" })
+		E(base + V3(0, 3, 0), { n = 90, color = GRN, dir = V3(0, 1, 0), spread = 25, speed = 60, s0 = 1.3, life = 1, drag = 1 })
+		shake(1, 0.4)
+	end)
+end)
+
+reg("Esper", "base", 3, { dur = 8.2, commit = 0.85, fit = 1.4, lock = 1.2 }, function(M) -- Stone Coffin: two slabs rise, close, and then stay for the real ~8 s before sinking
+	local slabs = {}
+	M:at(0.15, function(M) SND.stone(0.8, 0.9) crack(M.r, STONE, 14) hoop(CF(GP(M, 6)), GRN, 3, 22, 0.4, 14) end)
+	M:limb(0.05, 0.4, "R", GRN, 0.7, 0.2):limb(0.05, 0.4, "L", GRN, 0.7, 0.2)
+	M:at(0.4, function(M)
+		local look, c = LK(M), GP(M, 7)
+		local rt = M.r.CFrame.RightVector
+		for side = -1, 1, 2 do
+			local p = c + rt * side * 6
+			local s = M:own(stone(p, 5, 9))
+			s.Size = V3(2.2, 12, 8)
+			s.CFrame = CF(p - V3(0, 6, 0)) * CFrame.Angles(0, math.atan2(look.X, look.Z), 0)
+			tween(s, 0.4, { CFrame = CF(p + V3(0, 3, 0)) * CFrame.Angles(0, math.atan2(look.X, look.Z), math.rad(side * -14)) })
+			slabs[#slabs + 1] = { s = s, p = p, side = side, look = look, c = c, rt = rt }
+		end
+		dust(c, 5) SND.stone(0.9, 0.8)
+	end)
+	M:at(0.85, function(M) -- they slam together
+		for _, sl in ipairs(slabs) do
+			tween(sl.s, 0.12, { CFrame = CF(sl.c + sl.rt * sl.side * 1.3 + V3(0, 3, 0)) * CFrame.Angles(0, math.atan2(sl.look.X, sl.look.Z), 0) }, Enum.EasingStyle.Quad)
+		end
+		task.delay(0.12, function() bang(slabs[1] and (slabs[1].c + V3(0, 2, 0)) or M.r.Position, GRN, 10, { ground = true, rocks = 10, core = WHT, snd = "crunch" }) shake(1, 0.35) end)
+	end)
+	M:every(1.0, 7.9, 10, function(M) -- faint green cracks while the coffin stays
+		if slabs[1] then E(slabs[1].c + V3(0, 4, 0), { color = GRN, n = 3, dir = V3(0, 1, 0), spread = 30, speed = 8, s0 = 0.7, life = 0.8 }) end
+	end)
+	M:at(7.9, function(M) for _, sl in ipairs(slabs) do tween(sl.s, 0.3, { CFrame = sl.s.CFrame - V3(0, 8, 0), Transparency = 1 }) end if slabs[1] then dust(slabs[1].c, 5) end end)
+end)
+
+reg("Esper", "base", 4, { dur = 1.6, commit = 1.0, fit = 1.2, lock = 1.2 }, function(M) -- Expulsive Push: a green comet for the whole ~1 s flight, a ring where it ends
+	M:at(0.05, function(M) SND.launch(0.9, 1.1) SND.zap(0.6, 1) shake(0.5, 0.2) hoop(CF(GP(M, 0)), GRN, 3, 22, 0.35, 14) dust(GP(M, 0), 4) end)
+	M:ghosts(0.08, 1.0, GRN, 0.04)
+	M:span(0.08, 1.0, function(a, M)
+		local p = M.r.Position
+		E(p, { color = GRN, n = 4, speed = 10, s0 = 1.1, life = 0.4, drag = 2 })
+		if math.random() < 0.3 then hoop(face(p, LK(M)), GRN, 3, 10, 0.25, 8) end
+	end)
+	M:at(1.0, function(M) bang(M.r.Position, GRN, 8, { core = WHT, snd = "zap" }) hoop(face(M.r.Position, LK(M)), WHT, 3, 20, 0.35, 12) shake(0.5, 0.2) end)
+end)
+
+reg("Esper", "ult", 1, { dur = 4.3, commit = 3.0, fit = 3.8 }, function(M) -- Cosmic Strike: rise and stun, a meteor grows above for the whole wind-up, then it is thrown
+	M:cine("Esper", 1)
+	M:at(0.05, function(M) banner("COSMIC STRIKE", GRN, 1.6) SND.mega(0.7, 0.9) end)
+	M:at(0.1, function(M) local g = GP(M, 0) hoop(CF(g), GRN, 4, 60, 0.7, 20) hoop(CF(g), WHT, 3, 40, 0.6, 12) shell(M.r.Position, GRN, 30, 0.6) shake(0.8, 0.4) end)
+	local h = {}
+	M:at(0.7, function(M) SND.charge(1.9 * M.scale, 1.3, M) end)
+	M:charge(h, 0.7, 2.6, GRN, 2, 11, function() return M.r.Position + V3(0, 14, 0) + LK(M) * 8 end, WHT)
+	M:every(0.8, 2.5, 12, function(M, i, a) E(M.r.Position + V3(0, 14, 0) + LK(M) * 8, { tex = T_FIRE, color = ColorSequence.new(WHT, GRN), n = 8, speed = 16, s0 = 3 + a * 3, s1 = 0, life = 0.6 }) shake(0.15 + a * 0.4, 0.15) end)
+	M:at(2.7, function(M)
+		local c, look = M.r.Position + V3(0, 14, 0) + LK(M) * 8, LK(M)
+		if h.O then h.O.fade(0.05) end
+		local o = M:own3(orb(c, GRN, 11, 3, WHT))
+		SND.launch(1, 0.7) SND.mega(0.8, 0.8)
+		local g = V3(c.X, M.r.Position.Y - 2.9, c.Z)
+		local to = g + look * 90
+		M:span(M.pos, M.pos + 0.3, function(a) o.go(c:Lerp(to + V3(0, 6, 0), a), 11) E(c:Lerp(to, a), { tex = T_FIRE, color = ColorSequence.new(WHT, GRN), n = 6, speed = 14, s0 = 5, s1 = 0, life = 0.6 }) end, function()
+			o.fade(0.1)
+			bang(to, GRN, 34, { core = WHT, ground = true, pillar = true, rocks = 28, snd = "mega" })
+			for k = 0, 3 do task.delay(k * 0.07, function() hoop(CF(to), k % 2 == 0 and GRN or WHT, 4, 80 + k * 14, 0.9, 22) end) end
+			flash(WHT, 0.7, 0.2) shake(2.6, 1) fov(14, 0.8)
+		end)
+	end)
+end)
+
+reg("Esper", "ult", 2, { dur = 3.1, commit = 1.4, fit = 2.7 }, function(M) -- Psychic Ricochet: uppercut, a leg-spin, rocks rise, the throw bounces between them
+	M:cine("Esper", 2)
+	local rocksT, mine = {}, {}
+	M:at(0.05, function(M) banner("PSYCHIC RICOCHET", GRN, 1.4) end)
+	M:limb(0.1, 0.45, "R", GRN, 0.9, 0.25)
+	M:at(0.28, function(M) local c = F(M, 3.5, 2) bang(c, GRN, 7, { snd = "punch" }) seg(c, c + V3(0, 14, 0), GRN, 2.5, 0.3, 0.4) end)
+	M:span(0.45, 1.35, function(a, M) local c = F(M, 3.5, 7) hoop(CF(c) * CFrame.Angles(0, a * 26, 0), GRN, 8, 10, 0.2, 10) end)
+	M:at(0.65, function(M)
+		local c = F(M, 5, 0)
+		for k = 1, 6 do
+			local an = k * 1.047
+			local p = V3(c.X + math.cos(an) * 8, M.r.Position.Y - 2.9, c.Z + math.sin(an) * 8)
+			local s = M:own(stone(p, rnd(3, 5), 5))
+			mine[#mine + 1] = s
+			tween(s, 0.5, { CFrame = CF(p + V3(0, rnd(5, 9), 0)) * CFrame.Angles(rnd(0, 3), rnd(0, 3), 0) })
+			rocksT[k] = p + V3(0, 7, 0)
+		end
+		SND.stone(0.9, 0.8) crack(M.r, STONE, 18)
+	end)
+	M:at(1.4, function(M) SND.launch(0.8, 1.1) hoop(face(F(M, 4, 5), LK(M)), GRN, 2, 16, 0.3, 10) end) -- the throw
+	for i = 1, 4 do -- one flash and bang for each rock it ricochets off
+		M:at(1.5 + i * 0.22, function(M)
+			local a, b = rocksT[(i % 6) + 1], rocksT[((i + 2) % 6) + 1]
+			if a and b then zap(a, b, GRN, 0.9, 0.3, 8) bang(a, GRN, 5 + i, { core = WHT, snd = "punch" }) shake(0.4 + i * 0.1, 0.15) end
+		end)
+	end
+	M:at(2.45, function(M) -- the rocks close in
+		for _, s in ipairs(mine) do if s.Parent then tween(s, 0.15, { CFrame = CF(F(M, 5, 5)) * CFrame.Angles(rnd(0, 3), rnd(0, 3), 0) }) end end
+		task.delay(0.15, function() bang(F(M, 5, 3), GRN, 16, { ground = true, pillar = true, rocks = 16, core = WHT, snd = "crunch" }) flash(GRN, 0.4, 0.4) shake(1.6, 0.6) end)
+	end)
+end)
+
+reg("Esper", "ult", 3, { dur = 7, commit = 2.9, fit = 6.5 }, function(M) -- Terrible Tornado: star pull, drag and slam, the cutscene punch, then the storm that really lasts
+	M:cine("Esper", 3)
+	M:at(0.05, function(M) banner("TERRIBLE TORNADO", GRN, 2) SND.charge(0.9, 1, M) end)
+	M:every(0.1, 0.9, 6, function(M, i, a) local c = F(M, lerp(18, 3, a), 1.6) hoop(face(c, LK(M)), i % 2 == 0 and GRN or DARK, 12 - a * 7, 3, 0.25 * M.scale, 10) E(c, { color = GRN, n = 10, speed = -18, s0 = 1, life = 0.4 }) end)
+	M:at(1.0, function(M) local g = GP(M, 4) bang(g, GRN, 12, { ground = true, rocks = 10, snd = "crunch" }) hoop(CF(g), DARK, 3, 26, 0.5, 16) shake(1.2, 0.4) end) -- slam
+	M:at(2.7, function(M) flash(WHT, 0.8, 0.0) SND.mega(1.2, 0.6) fov(-12, 0.5) end) -- cutscene punch
+	local tw = {}
+	M:at(2.9, function(M)
+		tw.p = GP(M, 5) bang(tw.p, GRN, 22, { core = WHT, ground = true, pillar = true, rocks = 20, snd = "mega" }) shake(2.2, 1)
+		hum(S.whoosh, 1, 0.5, 0.8, 3.6 * M.scale, M) hum(S.bass, 0.9, 0.5, 0.7, 3.6 * M.scale, M)
+	end)
+	M:span(2.9, 6.5, function(a, M) -- the storm: huge stacked hoops, growing and spinning
+		if not tw.p then return end
+		for k = 0, 8 do
+			if math.random() < 0.4 then
+				local y, s = k * 4, 8 + k * 3.5
+				hoop(CF(tw.p + V3(0, y, 0)) * CFrame.Angles(0, a * 14 + k, 0), k % 2 == 0 and GRN or WHT, s, s + 4, 0.35, 10)
+			end
+		end
+		E(tw.p + V3(rnd(-8, 8), 2, rnd(-8, 8)), { color = GRN, n = 6, dir = V3(0, 1, 0), spread = 25, speed = 40, s0 = 1.4, life = 0.8, drag = 1 })
+		smoke(tw.p + V3(rnd(-8, 8), 0, rnd(-8, 8)), 6, 1, ColorSequence.new(Color3.fromRGB(70, 120, 90), Color3.fromRGB(20, 40, 30)))
+		if math.random() < 0.12 then zap(tw.p + V3(rnd(-12, 12), 40, rnd(-12, 12)), tw.p + V3(rnd(-10, 10), 0, rnd(-10, 10)), WHT, 0.8, 0.2, 9) SND.zap(0.5, 0.7) end
+		shake(0.45, 0.12)
+	end)
+end)
+
+reg("Esper", "ult", 4, { dur = 2.2, commit = 1.1, fit = 1.8 }, function(M) -- Sky Snatcher: rises in a streak, snatches, and slams exactly where you land
+	M:cine("Esper", 4)
+	M:at(0.05, function(M) banner("SKY SNATCHER", WHT, 1.2) SND.launch(1, 1.2) hoop(CF(GP(M, 0)), GRN, 3, 24, 0.4, 14) end)
+	M:ghosts(0.1, 0.95, GRN, 0.04)
+	M:span(0.1, 0.95, function(a, M) E(M.r.Position, { color = GRN, n = 4, speed = 10, s0 = 1.2, life = 0.5, drag = 2 }) if math.random() < 0.3 then hoop(face(M.r.Position, LK(M)), GRN, 3, 12, 0.25, 8) end end)
+	M:at(1.0, function(M) burst(F(M, 3, 0), WHT, 6, 0.25) SND.zap(0.9, 0.8) end) -- the snatch
+	M:at(1.1, function(M)
+		local g = GP(M, 0)
+		bang(g, GRN, 17, { core = WHT, ground = true, pillar = true, rocks = 16, snd = "crunch" })
+		hoop(CF(g), WHT, 4, 50, 0.6, 18) flash(GRN, 0.35, 0.4) shake(1.8, 0.6)
+	end)
+end)
+
+
+-- ===================== SHADOW (on Deadly Ninja) =====================
+-- real order and cooldowns (wiki): 1 Flash Strike 17.5 s (about a second of prep, then the rush), 2 Whirlwind Kick 20 s (0.3-0.5 s stance, teleport, kick down),
+-- 3 Scatter 21 s (about a second of stance, a sphere of light and a barrage, then a final dash), 4 Explosive Shuriken 17.6 s (about a second to throw, sticks and blows up).
+-- Awakening (42 s, nothing is single-use): 1 Twinblade Rush 20 s, 2 Straight On 16.8 s (sprint 3 s, dash, teleport after 3 s more), 3 Carnage 25.2 s, 4 Fourfold Flashstrike 25.2 s. M1 starts in 15 frames.
+SETS.Shadow.m1 = function() end
+SETS.Shadow.bcd = { 0.36, 17.5, 20, 21, 17.6 }
+SETS.Shadow.ucd = { 0.36, 20, 16.8, 25.2, 25.2 }
+SETS.Shadow.list = "USE CHARACTER: Deadly Ninja (Sonic)\nBase: 1 Flash Strike - 2 Whirlwind Kick - 3 Scatter - 4 Explosive Shuriken\nUlt: 1 Twinblade Rush - 2 Straight On - 3 Carnage - 4 Fourfold Flashstrike"
+local NINJA_STAR = function(p, col, s) spk(p, col, 8, 20, 0.9) hoop(CF(p), col, 1, s, 0.25, 8) end
+
+reg("Shadow", "base", 1, { dur = 2.0, commit = 1.3, fit = 1.7, lock = 1.6 }, function(M) -- Flash Strike: draw the blade and gather for ~1 s, then the rush leaves a trail of purple cuts
+	M:at(0.05, function(M) SND.swing(0.6, 0.6) hoop(CF(GP(M, 0)), VIOLET, 3, 16, 0.5, 12) SND.charge(0.9 * M.scale, 0.5, M) end)
+	M:stance(0.05, 0.95, VIOLET, 28)
+	M:limb(0.5, 1.4, "R", VIOLET, 0.6, 0.3, 6)
+	local a0
+	M:at(1.0, function(M)
+		a0 = M.r.Position
+		streak(M.r, VIOLET, 20, 1.2) SND.launch(0.9, 1.4) snd(S.slash, 0.8, 1.2, "bright")
+		smoke(M.r.Position - V3(0, 2, 0), 3, 6, nil)
+	end)
+	M:ghosts(1.0, 1.3, VIOLET, 0.03)
+	M:every(1.02, 1.3, 6, function(M, i, a) -- the purple cuts left along the path
+		local c = F(M, 3 + a * 3, 1.2 + (i % 2) * 0.8, rnd(-1.5, 1.5))
+		cut(c, i % 2 == 0 and VIOLET or WHT, rnd(7, 11), 0.5, 0.3)
+	end)
+	M:at(1.3, function(M)
+		local c, look = F(M, 4, 1.3), LK(M)
+		if a0 then laser(a0, M.r.Position, VIOLET, 1.1, 0.35) end
+		bang(c, VIOLET, 9, { core = WHT, snd = "punch" })
+		arc(c, look, math.rad(45), WHT, 5, -1.4, 1.4, 0.2, 1.4) shake(0.7, 0.25)
+	end)
+end)
+
+reg("Shadow", "base", 2, { dur = 1.4, commit = 0.7, fit = 1.1, lock = 1.0 }, function(M) -- Whirlwind Kick: a short stun stance, a teleport, a spinning kick that drives the target down
+	M:at(0.02, function(M) hoop(face(F(M, 3, 1.5), LK(M)), VIOLET, 3, 10, 0.3, 12) SND.swing(0.6, 0.8) end)
+	M:every(0.05, 0.4, 4, function(M, i) hoop(CF(GP(M, 0)), i % 2 == 0 and VIOLET or WHT, 3 + i * 2, 7 + i * 2, 0.25 * M.scale, 8) end)
+	M:at(0.42, function(M) -- the teleport
+		local p = M.r.Position
+		burst(p, VIOLET, 6, 0.25) smoke(p, 3, 8, nil) SND.teleport(0.8, 1)
+		M:at(M.pos + 0.04, function(M) burst(M.r.Position, WHT, 5, 0.2) ghost(VIOLET, 0.3, 0.5) end)
+	end)
+	M:span(0.45, 0.72, function(a, M) hoop(CF(M.r.Position) * CFrame.Angles(0, a * 20, 0), VIOLET, 5, 11, 0.2, 8) end)
+	M:limb(0.45, 0.8, "RF", VIOLET, 1.2, 0.3)
+	M:at(0.7, function(M)
+		local g = GP(M, 3.5)
+		bang(g, VIOLET, 12, { core = WHT, ground = true, rocks = 8, snd = "crunch" })
+		seg(g + V3(0, 9, 0), g, VIOLET, 2.5, 0.4, 0.3) hoop(CF(g), WHT, 3, 26, 0.5, 14)
+		shake(1, 0.35) fov(-5, 0.3)
+	end)
+end)
+
+reg("Shadow", "base", 3, { dur = 3.2, commit = 2.5, fit = 3.0, lock = 2.8 }, function(M) -- Scatter: ~1 s of stance, a sphere of light with a relentless barrage, then the final dash that carries the target back
+	local h = {}
+	M:at(0.05, function(M) SND.charge(0.95 * M.scale, 0.8, M) SND.swing(0.6, 0.7) end)
+	M:stance(0.05, 1.0, VIOLET, 30)
+	M:at(1.05, function(M)
+		h.O = M:own3(orb(F(M, 3, 1.5), WHT, 4, 1.4, VIOLET))
+		flash(WHT, 0.25, 0.5) SND.teleport(1, 0.8)
+	end)
+	M:span(1.05, 2.3, function(a, M) if h.O then h.O.go(F(M, 3, 1.5), 3 + math.sin(a * 40) * 0.5) end end)
+	M:every(1.1, 2.25, 26, function(M, i) -- the barrage: strikes from every side of the sphere
+		local c = F(M, 3, 1.5)
+		local d = V3(rnd(-1, 1), rnd(-0.6, 1), rnd(-1, 1)).Unit
+		seg(c + d * 6, c - d * 6, i % 3 == 0 and WHT or VIOLET, 0.7, 0.05, 0.18)
+		spk(c, VIOLET, 4, 18, 0.8)
+		snd(S.snap, 0.3, 1.3 + (i % 5) * 0.1, "bright") snd(S.thump, 0.25, 1.4, "deep")
+		if i % 5 == 0 then shake(0.25, 0.1) end
+	end)
+	M:at(2.3, function(M) if h.O then h.O.fade(0.1) end burst(F(M, 3, 1.5), WHT, 8, 0.3) end)
+	M:ghosts(2.3, 2.55, VIOLET, 0.03)
+	M:at(2.35, function(M) streak(M.r, VIOLET, 16, 1.2) SND.launch(0.8, 1.3) end)
+	M:limb(2.3, 2.7, "R", VIOLET, 0.9, 0.3, 5)
+	M:at(2.5, function(M)
+		local c, look = F(M, 4.5, 1.3), LK(M)
+		bang(c, VIOLET, 13, { core = WHT, ground = true, rocks = 10, snd = "punch" })
+		laser(c, c + look * 26, VIOLET, 2.2, 0.3) radial(c, WHT, 14, 14, 0.7, 0.35)
+		flash(VIOLET, 0.3, 0.5) shake(1.1, 0.4)
+	end)
+end)
+
+reg("Shadow", "base", 4, { dur = 2.6, commit = 1.0, fit = 1.4, lock = 1.2 }, function(M) -- Explosive Shuriken: ~1 s to throw, the star flies, sticks and blows up after a delay
+	local h = {}
+	M:at(0.05, function(M) SND.swing(0.5, 1) end)
+	M:charge(h, 0.1, 0.95, VIOLET, 0.3, 1.8, function() return F(M, 2.4, 1.5, 0.6) end, WHT)
+	M:limb(0.5, 1.1, "R", VIOLET, 0.7, 0.25)
+	M:at(1.0, function(M)
+		local c, look = F(M, 2.8, 1.5), LK(M)
+		if h.O then h.O.fade(0.05) end
+		SND.swing(0.9, 1.5) snd(S.whoosh, 0.6, 1.8, "bright")
+		local tip = c + look * rayEnd(nil, CFrame.lookAt(c, c + look), 70)
+		projectile(CFrame.lookAt(c, c + look), VIOLET, 1.8, 70, 0.45, function(p)
+			local star = M:own(part(B, V3(2, 2, 2), WHT, CF(p), 0.1, 3))
+			glow(star, VIOLET, 14, 4)
+			NINJA_STAR(p, VIOLET, 10) SND.punch(0.5, 1.4)
+			M:at(M.pos + 0.2, function() NINJA_STAR(p, WHT, 8) snd(S.ping, 0.5, 2.4, "bright") end)
+			M:at(M.pos + 0.4, function() NINJA_STAR(p, VIOLET, 12) snd(S.ping, 0.6, 2.8, "bright") end)
+			M:at(M.pos + 0.7, function() -- the delayed blast
+				star.Transparency = 1
+				bang(p, VIOLET, 14, { core = WHT, ground = true, rocks = 12, pillar = true, snd = "boom" })
+				flash(VIOLET, 0.25, 0.55) shake(1.3, 0.4)
+			end)
+		end)
+	end)
+end)
+
+reg("Shadow", "ult", 1, { dur = 2.2, commit = 1.2, fit = 2.0 }, function(M) -- Twinblade Rush: charges in, an afterimage and you slash up, slash down and kick away
+	M:cine("Shadow", 1)
+	M:at(0.05, function(M) banner("TWINBLADE RUSH", VIOLET, 1.4) SND.launch(0.8, 1.2) end)
+	M:ghosts(0.2, 0.7, VIOLET, 0.04)
+	M:limb(0.2, 1.5, "R", VIOLET, 0.7, 0.3, 6)
+	M:at(0.2, function(M) streak(M.r, VIOLET, 16, 1.2) end)
+	for i, t in ipairs({ 0.7, 0.95 }) do
+		M:at(t, function(M)
+			local c, look = F(M, 3.5, i == 1 and 0.8 or 3), LK(M)
+			local d = (look + V3(0, i == 1 and 1.6 or -1.6, 0)).Unit
+			laser(c - d * 7, c + d * 7, i == 1 and VIOLET or WHT, 1.2, 0.3)
+			laser(c - d * 6 + M.r.CFrame.RightVector * 3, c + d * 6 + M.r.CFrame.RightVector * 3, SILV, 0.8, 0.25) -- the afterimage's cut
+			hoop(face(c, look), VIOLET, 2, 16, 0.3, 12) burst(c, VIOLET, 6, 0.25)
+			SND.slashHeavy(0.9, 0.9 + i * 0.2) shake(0.5, 0.2)
+		end)
+	end
+	M:limb(1.1, 1.4, "RF", WHT, 1.1, 0.3)
+	M:at(1.2, function(M)
+		local c, look = F(M, 4.5, 1.2), LK(M)
+		bang(c, VIOLET, 15, { core = WHT, ground = true, pillar = true, rocks = 12, snd = "mega" })
+		laser(c, c + look * 30, VIOLET, 2.6, 0.3) flash(VIOLET, 0.4, 0.4) shake(1.6, 0.6) fov(-6, 0.3)
+	end)
+end)
+
+reg("Shadow", "ult", 2, { dur = 6.6, commit = 6.0, fit = 6.5 }, function(M) -- Straight On: a sprint for 3 s, a high-speed dash, then a teleport forward that cuts everything on the path
+	M:cine("Shadow", 2)
+	M:at(0.05, function(M) banner("STRAIGHT ON", SILV, 1.4) SND.launch(0.7, 1) end)
+	M:span(0.1, 3.0, function(a, M) -- the sprint: dust and a thin trail
+		if math.random() < 0.5 then dust(GP(M, 0), 2) end
+		E(M.r.Position - V3(0, 2.2, 0), { color = VIOLET, n = 2, speed = 8, s0 = 0.8, life = 0.4, drag = 2 })
+	end)
+	M:limb(0.1, 3.0, "RF", SILV, 0.6, 0.2):limb(0.1, 3.0, "LF", SILV, 0.6, 0.2)
+	M:at(3.0, function(M) SND.charge(0.3, 1.2, M) streak(M.r, VIOLET, 28, 1.6) hoop(CF(GP(M, 0)), VIOLET, 3, 24, 0.4, 14) snd(S.rocket, 0.8, 1.4, "echo") end)
+	M:ghosts(3.0, 5.9, VIOLET, 0.03)
+	M:every(3.0, 5.9, 20, function(M, i) streak(M.r, i % 2 == 0 and VIOLET or WHT, 14, 0.9) hoop(face(F(M, 2, 1.2), LK(M)), VIOLET, 2, 10, 0.2, 8) if i % 4 == 0 then shake(0.3, 0.1) snd(S.whoosh, 0.5, 1.5, "wide") end end)
+	M:at(6.0, function(M) -- the teleport: a line of cuts ahead
+		local c, look = M.r.Position, LK(M)
+		burst(c, WHT, 8, 0.3) SND.teleport(1, 0.9)
+		for k = 1, 8 do
+			local p = c + look * (6 + k * 7) + V3(0, 1.5, 0)
+			task.delay(k * 0.03, function() cut(p, k % 2 == 0 and VIOLET or WHT, rnd(8, 12), 0.7, 0.3) hoop(face(p, look), VIOLET, 3, 18, 0.3, 10) end)
+		end
+		laser(c, c + look * 64, VIOLET, 2.4, 0.4) flash(VIOLET, 0.4, 0.4) shake(1.2, 0.4)
+	end)
+end)
+
+reg("Shadow", "ult", 3, { dur = 3.4, commit = 1.2, fit = 3.0 }, function(M) -- Carnage: a flash, a teleport into the air, a barrage of explosive shuriken and a destroyed line in front
+	M:cine("Shadow", 3)
+	M:at(0.05, function(M) banner("CARNAGE", RED, 1.6) flash(WHT, 0.6, 0.3) SND.teleport(1, 0.8) end)
+	M:at(0.5, function(M) burst(M.r.Position, VIOLET, 8, 0.3) smoke(M.r.Position, 4, 10, nil) hoop(CF(GP(M, 0)), VIOLET, 3, 24, 0.4, 14) end)
+	M:every(1.0, 2.6, 16, function(M, i, a) -- shuriken fall in a fan; every one blows up a little further ahead
+		local look = LK(M)
+		local g = V3(M.r.Position.X, M.r.Position.Y - 2.9, M.r.Position.Z) + look * (8 + a * 50) + M.r.CFrame.RightVector * rnd(-8, 8)
+		seg(g + V3(rnd(-3, 3), 22, rnd(-3, 3)), g, VIOLET, 0.8, 0.2, 0.18)
+		snd(S.snap, 0.3, 1.5, "bright")
+		task.delay(0.18 * M.scale, function()
+			bang(g, i % 2 == 0 and VIOLET or RED, 6 + (i % 3) * 2, { ground = true, snd = "boom" })
+		end)
+	end)
+	M:at(2.7, function(M)
+		local c, look = M.r.Position, LK(M)
+		local g = V3(c.X, c.Y - 2.9, c.Z)
+		seg(g, g + look * 70, DARK, 6, 6, 1.4) seg(g, g + look * 70, RED, 1.4, 1.4, 1.0)
+		bang(g + look * 40, RED, 20, { core = WHT, ground = true, pillar = true, rocks = 16, snd = "mega" })
+		flash(RED, 0.5, 0.3) shake(2, 0.8)
+	end)
+end)
+
+reg("Shadow", "ult", 4, { dur = 3.1, commit = 1.9, fit = 2.7 }, function(M) -- Fourfold Flashstrike: four afterimages charge, slash and ram, then the sword is spun before it is sheathed
+	M:cine("Shadow", 4)
+	M:at(0.05, function(M) banner("FOURFOLD FLASHSTRIKE", SILV, 1.6) SND.charge(0.6 * M.scale, 1, M) end)
+	M:stance(0.05, 0.6, SILV, 30)
+	M:at(0.7, function(M) -- the split into four
+		for k = 1, 4 do
+			local a = k * math.pi / 2
+			ghost(k % 2 == 0 and VIOLET or SILV, 0.8, 0.45, V3(math.cos(a) * 3, 0, math.sin(a) * 3))
+			burst(M.r.Position + V3(math.cos(a) * 3, 0, math.sin(a) * 3), VIOLET, 4, 0.25)
+		end
+		SND.teleport(1, 1.1)
+	end)
+	M:ghosts(0.9, 1.9, VIOLET, 0.03)
+	M:limb(0.9, 2.2, "R", SILV, 0.8, 0.3, 7)
+	M:every(0.9, 1.8, 8, function(M, i) -- the four selves slash from different sides
+		local c, look = F(M, 3.5, 1.5), LK(M)
+		local a = i * math.pi / 4
+		local d = (M.r.CFrame.RightVector * math.cos(a) + V3(0, math.sin(a), 0)).Unit
+		laser(c - d * 6, c + d * 6, i % 2 == 0 and VIOLET or WHT, 1, 0.22)
+		snd(S.slash, 0.5, 1.2 + (i % 4) * 0.1, "bright") hoop(face(c, look), VIOLET, 2, 12, 0.25, 8)
+		if i % 3 == 0 then shake(0.4, 0.15) end
+	end)
+	M:at(1.9, function(M) -- the ram
+		local c, look = F(M, 4.5, 1.3), LK(M)
+		bang(c, SILV, 15, { core = VIOLET, ground = true, rocks = 12, snd = "punch" })
+		laser(c, c + look * 26, SILV, 2.6, 0.3) shake(1.4, 0.5)
+	end)
+	M:span(2.1, 2.7, function(a, M) -- the sword is spun before it is sheathed
+		hoop(CF(F(M, 2, 1.8)) * CFrame.Angles(a * 30, 0, math.pi / 2), a < 0.5 and SILV or VIOLET, 5, 7, 0.15, 8)
+	end)
+	M:at(2.8, function(M)
+		local c = F(M, 4, 1.3)
+		bang(c, VIOLET, 20, { core = WHT, ground = true, pillar = true, rocks = 14, snd = "mega" })
+		hoop(CF(GP(M, 0)), SILV, 4, 46, 0.7, 18) flash(VIOLET, 0.5, 0.3) shake(2, 0.7) fov(10, 0.6)
+	end)
+end)
+
+
+-- ---------- move names shown under the picker (the real in-game names, in their real hotbar order) ----------
+SETS.Sukuna.list = "USE CHARACTER: Blade Master (Atomic Samurai)\nBase: 1 Dismantle (Quick Slice) - 2 Cleave (Atmos Cleave) - 3 Pinpoint Cut - 4 Split Second Counter\nUlt: 1 Sunset - 2 Solar Cleave - 3 Sunrise - 4 Atomic Slash"
+SETS.Saiyan.list = "USE CHARACTER: Destructive Cyborg (Genos)\nBase: 1 Machine Gun Blows - 2 Ignition Burst - 3 Blitz Shot - 4 Jet Dive\nUlt: 1 Thunder Kick - 2 Speedblitz Dropkick - 3 Flamewave Cannon - 4 Incinerate"
+SETS.Breath.list = "USE CHARACTER: Hero Hunter (Garou)\nBase: 1 Flowing Water - 2 Lethal Whirlwind - 3 Hunter's Grasp - 4 Prey's Peril\nUlt: 1 Water Stream Cutting Fist - 2 The Final Hunt - 3 Rock Splitting Fist - 4 Crushed Rock"
+SETS.Esper.list = "USE CHARACTER: Wild Psychic (Tatsumaki)\nBase: 1 Crushing Pull - 2 Windstorm Fury - 3 Stone Coffin - 4 Expulsive Push\nUlt: 1 Cosmic Strike - 2 Psychic Ricochet - 3 Terrible Tornado - 4 Sky Snatcher"
+
+end)
+if not okTM then MOB.dev.warn("[HehHehMenu] v40.33 timeline engine failed to load: " .. tostring(errTM)) end end
+
 -- ===== ults: each gets its own cinematic first; every set gets its own entrance =====
 for key, set in pairs(SETS) do
-for i = 1, 4 do
-local f = set.ult[i]
-if f then
-set.ult[i] = function(r, ...)
-cinema(r, CINE[key][i], set.aura)
-sfx(S.bass, 1.3, 0.55)
-pose("charge", 0.45)
-shake(0.35, 0.4)
-task.wait(0.42)
-return f(r, ...)
-end
-end
-end
+-- v40.33: ults are timeline moves now; each one starts its own cinematic (Mv:cine) on the real cutscene
 local en = set.enter
 set.enter = function(r)
 local pair = SIGC[key]
@@ -27033,6 +28729,11 @@ local r = rootp()
 if not r then return end
 local fn = slot == 0 and set.m1 or (u and set.ult or set.base)[slot]
 if not fn then return end
+local TMx = TS.TM
+if TMx then
+pcall(TMx.watch)
+if slot > 0 and TMx.busy() then return end -- the real move is still locked in its animation
+end
 TS.last[key] = now
 local cn = 0
 if slot == 0 then -- v40.29: M1 combo, hit 1-4 (resets after a pause)
@@ -27048,6 +28749,7 @@ end)
 end
 local statusL, refresh
 local function poll()
+if TS.TM then pcall(TS.TM.watch) end
 local id, u = detect()
 TS.charId = id
 local ultNow
@@ -27077,6 +28779,7 @@ if statusL.Text ~= txt then statusL.Text = txt end
 end
 end
 local function stopHooks()
+if TS.TM then pcall(TS.TM.cancelAll) end
 TS.loopTok += 1
 for _, c in ipairs(TS.conns) do pcall(function() c:Disconnect() end) end
 TS.conns = {}
@@ -28560,7 +30263,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.32")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.33")
+addLabel(page, "V40.33: Strongest Battlegrounds movesets now run on a TIMELINE ENGINE locked to the real abilities. Every effect is scheduled from the wiki timings (M1 startup frames, wind-ups, cutscene lengths, counter windows, real cooldowns) and the timeline is stretched to the length of the animation the game really plays when you press the move. If the game does not play a move (cooldown, stun, ragdoll) nothing plays and the cooldown is given back; if the real animation is cut short every effect of that move is removed on the spot. Charge orbs, beams, auras, counter stances and hum sounds last exactly from their start to their release; counters (Death Counter, Split Second, Prey's Peril) only fire their payoff when you are really hit. Move names and order now match the game for every character, and the Deadly Ninja set was rebuilt on the real moves.")
 addLabel(page, "V40.32: FIXED the reason effects looked bad (particle textures were misspelled so no particle ever showed) and rebuilt the Strongest Battlegrounds movesets: real particles, hollow glowing rings, beams, lightning, orbs with shimmering shields. All 48 moves were rewritten as their own sequences (charge-up, release, impact), no more shared effects; each ult keeps its own cinematic.")
 addLabel(page, "V40.31: every Strongest Battlegrounds move now has its own look (19 effect styles in 3 variants, a different one per move, 48 in total) and every ult has its own cinematic (screen lines, edges, tint, zoom, sky). Phones: M1 is detected under your finger for any button type, and 'Learn Game M1 Button' lets you tap the game's M1 once so it is remembered.")
 addLabel(page, "V40.30: Strongest Battlegrounds movesets rebuilt on a new effects engine: layered reverb sounds, smooth camera shake, flying shards, echo rings, spinning cast circles, orbiting orbs, afterimage trails, ground cracks and light pillars on every move; ults now get cinematic bars, speed lines, bloom, a charge-up pose and a big settle shockwave; M1 is a 4-hit combo with a different pose, arc and sound per hit; new body poses (jab, hook, lunge, charge, slam, dual cast).")
