@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.33", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.34", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -27011,17 +27011,26 @@ TM.watch = function()
 		end))
 	end
 end
+local CLAIMED = setmetatable({}, { __mode = "k" })
+local PROBE = 1.0 -- how long we wait for the game's own animation before deciding the game never played the move
 local function pickTrack(since, win, back)
-	local best
-	for i = #PR.list, 1, -1 do
+	local first
+	for i = 1, #PR.list do
 		local e = PR.list[i]
-		if e.t >= since - (back or 0.04) and e.t <= since + win then
+		if e.t >= since - (back or 0.04) and e.t <= since + win and not CLAIMED[e.tr] then
 			local len, looped, spd = 0, false, 1
 			pcall(function() len, looped, spd = e.tr.Length, e.tr.Looped, e.tr.Speed end)
-			if (not looped) and len > 0.25 and (not best or len > best.len) then best = { tr = e.tr, len = len, spd = spd, t = e.t } end
+			if (not looped) and len > 0.25 then
+				if not first then
+					first = { tr = e.tr, len = len, spd = spd, t = e.t }
+				elseif e.t <= first.t + 0.2 and len > first.len then
+					first = { tr = e.tr, len = len, spd = spd, t = first.t } -- a longer track started together with the first: that is the real move
+				end
+			end
 		end
 	end
-	return best
+	if first then CLAIMED[first.tr] = true end
+	return first
 end
 
 -- ---------- layered sound (all built-in sounds, pitch-shifted, filtered and looped for exactly as long as the effect lasts) ----------
@@ -27140,18 +27149,22 @@ function Mv:step(dt)
 	if not r or r ~= self.r then self:cancel() return end
 	-- 1) wait for the game's own animation of this move: the timeline starts on the exact frame it started, and is stretched to its real length
 	if not self.confirmed then
-		local b = TS.sync and pickTrack(self.t0, 0.45, self.cfg.back)
+		local b = TS.sync and pickTrack(self.t0, PROBE, self.cfg.back)
 		if b then
 			self.confirmed, self.track, self.synced = true, b.tr, true
 			if self.cfg.fit then
-				local real = b.len / math.max(b.spd, 0.05)
-				self.scale = math.clamp(real / self.cfg.fit, 0.5, 2.2)
+				local ratio = (b.len / math.max(b.spd, 0.05)) / self.cfg.fit
+				if ratio >= 0.55 and ratio <= 2.0 then
+					self.scale = ratio
+				else
+					self.track = nil -- not this move's animation (a shorter helper track, a cutscene): use the wiki timing and never treat its end as an interrupt
+				end
 			end
 			self.pos = math.max(0, (now - b.t) / self.scale)
 		elseif not TS.sync or (PR.seen == 0 and now - self.t0 >= 0.12) then
 			self.confirmed = true -- the probe sees nothing at all here, so run on the wiki timing alone
 			self.pos = (now - self.t0) / self.scale
-		elseif now - self.t0 >= 0.45 then
+		elseif now - self.t0 >= PROBE then
 			if self.cfg.confirm then
 				TS.last[self.cfg.cdkey or self.key] = 0 -- the game did not play this move (cooldown / stun), so we don't either
 				self:cancel()
@@ -27164,6 +27177,10 @@ function Mv:step(dt)
 		end
 	else
 		self.pos += dt / self.scale
+	end
+	if not self.ignited then
+		self.ignited = true
+		if TM.ignite then pcall(TM.ignite, self) end
 	end
 	-- 2) the real animation ended before the move landed: it was interrupted, so remove everything
 	if self.track and self.cfg.base and self.pos < self.cfg.commit * 0.9 and now - self.t0 > 0.25 then
@@ -27282,6 +27299,13 @@ local function bang(pos, col, size, o)
 	end
 	if o.rocks then rocks(pos, o.rocks, size * 2.6) end
 	if o.pillar then pillar(pos, col, size * 7, size * 0.7, 0.8) end
+	if size >= 12 then
+		task.delay(0.12, function() hoop(CF(pos), WHT, size * 0.3, size * 3, 0.5, 12) end)
+		E(pos + V3(0, 1, 0), { color = col, n = size * 2, dir = V3(0, 1, 0), spread = 55, speed = size * 3.5, s0 = 1.2, life = 1.6, accel = V3(0, -40, 0), drag = 0.5 })
+		local lp = part(B, V3(1, 1, 1) * 0.5, col, CF(pos), 1, 1)
+		tween(glow(lp, col, size * 5, 8), 0.6, { Brightness = 0 })
+		if size >= 20 then bloomPulse(1.2, 0.9) vignette(col, 0.6) speedLines(col, 0.5, "radial") end
+	end
 	if o.sound ~= false then (SND[o.snd or "boom"] or SND.boom)(math.min(1.6, 0.6 + size / 18), 1) end
 end
 TM.bang = bang
@@ -27308,6 +27332,15 @@ function Mv:sweep(t0, t1, a, b, col, w, fnHit)
 	return h
 end
 
+TM.ignite = function(M) -- the moment the game's own animation really starts: a ring on the ground, embers, a whoosh
+	local pair = SIGC[TS.set] or { WHT, WHT }
+	local ult = M.cfg.cdkey ~= nil and string.sub(M.cfg.cdkey, 1, 1) == "u"
+	local p = M.r.Position - V3(0, 2.8, 0)
+	hoop(CF(p), pair[1], 2, ult and 30 or 16, 0.4, ult and 20 or 12)
+	hoop(CF(p), WHT, 1, ult and 20 or 10, 0.3, 8)
+	E(p, { color = pair[1], n = ult and 40 or 18, dir = V3(0, 1, 0), spread = 35, speed = ult and 40 or 24, s0 = 1.1, life = 0.6, drag = 2 })
+	snd(S.whoosh, ult and 0.5 or 0.3, 1.8, "bright")
+end
 TM.Mv = Mv
 TM.snd, TM.hum = snd, hum
 
@@ -30263,7 +30296,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.33")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.34")
+addLabel(page, "V40.34: Strongest Battlegrounds timeline engine tuned. The game now gets a full second to start its own animation before a move is treated as refused (cooldown / stun / ragdoll: nothing plays and the cooldown is given back); each animation can only be claimed by one move, the earliest one wins. A mismatched animation no longer stretches the effects or cancels them by mistake. Every move now ignites the instant the real animation starts (ground ring, embers, whoosh), and big hits throw falling embers, a light flash and a second shock ring, with bloom, screen edges and speed lines on the biggest ones.")
 addLabel(page, "V40.33: Strongest Battlegrounds movesets now run on a TIMELINE ENGINE locked to the real abilities. Every effect is scheduled from the wiki timings (M1 startup frames, wind-ups, cutscene lengths, counter windows, real cooldowns) and the timeline is stretched to the length of the animation the game really plays when you press the move. If the game does not play a move (cooldown, stun, ragdoll) nothing plays and the cooldown is given back; if the real animation is cut short every effect of that move is removed on the spot. Charge orbs, beams, auras, counter stances and hum sounds last exactly from their start to their release; counters (Death Counter, Split Second, Prey's Peril) only fire their payoff when you are really hit. Move names and order now match the game for every character, and the Deadly Ninja set was rebuilt on the real moves.")
 addLabel(page, "V40.32: FIXED the reason effects looked bad (particle textures were misspelled so no particle ever showed) and rebuilt the Strongest Battlegrounds movesets: real particles, hollow glowing rings, beams, lightning, orbs with shimmering shields. All 48 moves were rewritten as their own sequences (charge-up, release, impact), no more shared effects; each ult keeps its own cinematic.")
 addLabel(page, "V40.31: every Strongest Battlegrounds move now has its own look (19 effect styles in 3 variants, a different one per move, 48 in total) and every ult has its own cinematic (screen lines, edges, tint, zoom, sky). Phones: M1 is detected under your finger for any button type, and 'Learn Game M1 Button' lets you tap the game's M1 once so it is remembered.")
