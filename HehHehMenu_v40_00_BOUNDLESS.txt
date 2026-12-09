@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.34", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.35", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -7198,7 +7198,16 @@ local i = e.slot or idx -- v40.07: stable slot instead of list position
 local f = (i - 1) / n -- 0..1 position in the ring
 local a = t + f * 2 * math.pi
 local pos
-if mode == 1 then -- Flat Circle
+local TX = OR.tx -- v40.35 TYPE TEXT: parts line up as pixel letters floating in front of you
+if TX and TX.on and TX.cells and #TX.cells > 0 then
+local cells = TX.cells
+local nc = #cells
+local ci = nc > n and (((i - 1) * nc) // n + 1) or ((i - 1) % nc + 1) -- more letters than parts: sample evenly so it stays readable
+local c = cells[ci]
+local s = TX.size
+pos = center + fwd * D + rgt * (c[1] * s) + Vector3.yAxis * (c[2] * s)
+if nc < n then pos = pos + fwd * (((i - 1) // nc) * s * 0.6) end -- spare parts stack behind the letters for thickness
+elseif mode == 1 then -- Flat Circle
 pos = center + Vector3.new(math.cos(a), 0, math.sin(a)) * D
 elseif mode == 2 then -- Sphere
 local y = 1 - 2 * (i - 0.5) / n
@@ -8280,6 +8289,81 @@ OR.mode, OR.dist, OR.speed, OR.tilt, OR.wobble = p[2], p[3], p[4], p[5], p[6]
 refreshMode()
 opBtn.Text = "Orbit Preset: " .. p[1] .. " (tap to change)"
 end)
+do -- v40.35 TYPE TEXT: type a message and the orbiting parts arrange themselves into it
+local TX = { on = false, size = 1, text = "HEH HEH", cells = {} }
+OR.tx = TX
+local G = { -- 5x7 pixel font, one string per row, 1 = a part goes here
+A = "01110 10001 10001 11111 10001 10001 10001", B = "11110 10001 10001 11110 10001 10001 11110",
+C = "01110 10001 10000 10000 10000 10001 01110", D = "11110 10001 10001 10001 10001 10001 11110",
+E = "11111 10000 10000 11110 10000 10000 11111", F = "11111 10000 10000 11110 10000 10000 10000",
+G = "01110 10001 10000 10111 10001 10001 01111", H = "10001 10001 10001 11111 10001 10001 10001",
+I = "01110 00100 00100 00100 00100 00100 01110", J = "00111 00010 00010 00010 00010 10010 01100",
+K = "10001 10010 10100 11000 10100 10010 10001", L = "10000 10000 10000 10000 10000 10000 11111",
+M = "10001 11011 10101 10101 10001 10001 10001", N = "10001 11001 10101 10011 10001 10001 10001",
+O = "01110 10001 10001 10001 10001 10001 01110", P = "11110 10001 10001 11110 10000 10000 10000",
+Q = "01110 10001 10001 10001 10101 10010 01101", R = "11110 10001 10001 11110 10100 10010 10001",
+S = "01111 10000 10000 01110 00001 00001 11110", T = "11111 00100 00100 00100 00100 00100 00100",
+U = "10001 10001 10001 10001 10001 10001 01110", V = "10001 10001 10001 10001 10001 01010 00100",
+W = "10001 10001 10001 10101 10101 11011 10001", X = "10001 10001 01010 00100 01010 10001 10001",
+Y = "10001 10001 01010 00100 00100 00100 00100", Z = "11111 00001 00010 00100 01000 10000 11111",
+["0"] = "01110 10001 10011 10101 11001 10001 01110", ["1"] = "00100 01100 00100 00100 00100 00100 01110",
+["2"] = "01110 10001 00001 00010 00100 01000 11111", ["3"] = "11110 00001 00001 01110 00001 00001 11110",
+["4"] = "00010 00110 01010 10010 11111 00010 00010", ["5"] = "11111 10000 11110 00001 00001 10001 01110",
+["6"] = "00110 01000 10000 11110 10001 10001 01110", ["7"] = "11111 00001 00010 00100 01000 01000 01000",
+["8"] = "01110 10001 10001 01110 10001 10001 01110", ["9"] = "01110 10001 10001 01111 00001 00010 01100",
+["!"] = "00100 00100 00100 00100 00100 00000 00100", ["?"] = "01110 10001 00001 00010 00100 00000 00100",
+["."] = "00000 00000 00000 00000 00000 01100 01100", [","] = "00000 00000 00000 00000 01100 00100 01000",
+["-"] = "00000 00000 00000 11111 00000 00000 00000", [":"] = "00000 01100 01100 00000 01100 01100 00000",
+["+"] = "00000 00100 00100 11111 00100 00100 00000", ["="] = "00000 00000 11111 00000 11111 00000 00000",
+["/"] = "00001 00010 00010 00100 01000 01000 10000", ["*"] = "01010 11111 11111 11111 01110 00100 00000", -- * = heart
+}
+local function rebuild()
+local lines = {}
+for ln in string.gmatch(string.upper(TX.text) .. "|", "([^|]*)|") do table.insert(lines, ln) end
+local maxW = 1
+for _, ln in ipairs(lines) do maxW = math.max(maxW, #ln * 6 - 1) end
+local cells = {}
+for li, ln in ipairs(lines) do
+local yOff = -(li - 1) * 9 + (#lines - 1) * 4.5 + 3 -- centred block, 9 cells per line
+for ci = 1, #ln do
+local g = G[ln:sub(ci, ci)]
+if g then
+local row = 0
+for bits in string.gmatch(g, "%d+") do
+for col = 1, 5 do
+if bits:sub(col, col) == "1" then
+table.insert(cells, { (ci - 1) * 6 + (col - 1) - (#ln * 6 - 1) / 2, yOff - row })
+end
+end
+row = row + 1
+end
+end
+end
+end
+TX.cells = cells
+return #cells
+end
+local tbox = makeBox(destrP, "Type here (use | for a new line)")
+tbox.Text = TX.text
+local info = addLabel(destrP, "Type Text: OFF")
+local function apply()
+TX.text = tbox.Text ~= "" and tbox.Text or "HEH HEH"
+local nc = rebuild()
+if nc == 0 then info.Text = "Type Text: nothing to draw (letters, numbers and . , ! ? - : + = / * only)" return end
+TX.on = true
+if not orbitToggle.on then orbitToggle.set(true) end
+if OR.max < nc then OR.max = math.min(400, nc) end -- enough parts to fill every dot of the text
+info.Text = "Type Text: ON - " .. nc .. " dots, " .. #orbiting .. " parts grabbed (Max Parts " .. OR.max .. ")"
+end
+addAction(destrP, "Spell It! (parts form your text)", apply)
+tbox.FocusLost:Connect(function(enter) if enter and TX.on then apply() end end)
+addAction(destrP, "Type Text OFF (back to orbit mode)", function()
+TX.on = false
+info.Text = "Type Text: OFF"
+end)
+addStepper(destrP, "Text Size (stud per dot)", 0.5, 6, 0.5, TX.size, function(v) TX.size = v end)
+addLabel(destrP, "Type a word, press Spell It, and your orbiting parts line up as big pixel letters floating in front of you (distance = Orbit Distance, height = Orbit Height). Use | for a new line, e.g. HEH|HEH. A dot is one part, so Max Parts is raised for you (up to 400) and long text is thinned out evenly. Press Enter in the box to update live. Spare parts stack behind the letters.")
+end
 addHeader(destrP, "LAUNCH PART")
 local launchLbl = addLabel(destrP, "Launch: OFF")
 addLabel(destrP, "Use the Click Launches button to pick what a click throws: one Orbit Part, ALL Loose Parts, or ALL Loose Models (every unanchored part of each model near you). Orbit mode also turns on Part Orbit, so parts start circling you. Click (PC) or tap the world (mobile) and the closest orbiting part winds up and flies to that spot, with a trail. Dragging the screen to look around will NOT launch.")
@@ -30296,7 +30380,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.34")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.35")
+addLabel(page, "V40.35: Destructive Fun now has TYPE TEXT. Type a word (use | for a new line), press Spell It, and your orbiting parts line up as big pixel letters in front of you. It turns Part Orbit on for you, raises Max Parts to fit the text, and has a Text Size stepper plus an OFF button to go back to the normal orbit modes.")
 addLabel(page, "V40.34: Strongest Battlegrounds timeline engine tuned. The game now gets a full second to start its own animation before a move is treated as refused (cooldown / stun / ragdoll: nothing plays and the cooldown is given back); each animation can only be claimed by one move, the earliest one wins. A mismatched animation no longer stretches the effects or cancels them by mistake. Every move now ignites the instant the real animation starts (ground ring, embers, whoosh), and big hits throw falling embers, a light flash and a second shock ring, with bloom, screen edges and speed lines on the biggest ones.")
 addLabel(page, "V40.33: Strongest Battlegrounds movesets now run on a TIMELINE ENGINE locked to the real abilities. Every effect is scheduled from the wiki timings (M1 startup frames, wind-ups, cutscene lengths, counter windows, real cooldowns) and the timeline is stretched to the length of the animation the game really plays when you press the move. If the game does not play a move (cooldown, stun, ragdoll) nothing plays and the cooldown is given back; if the real animation is cut short every effect of that move is removed on the spot. Charge orbs, beams, auras, counter stances and hum sounds last exactly from their start to their release; counters (Death Counter, Split Second, Prey's Peril) only fire their payoff when you are really hit. Move names and order now match the game for every character, and the Deadly Ninja set was rebuilt on the real moves.")
 addLabel(page, "V40.32: FIXED the reason effects looked bad (particle textures were misspelled so no particle ever showed) and rebuilt the Strongest Battlegrounds movesets: real particles, hollow glowing rings, beams, lightning, orbs with shimmering shields. All 48 moves were rewritten as their own sequences (charge-up, release, impact), no more shared effects; each ult keeps its own cinematic.")
