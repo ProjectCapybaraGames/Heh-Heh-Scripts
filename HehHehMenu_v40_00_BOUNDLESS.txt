@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.35", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.36", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -8363,6 +8363,117 @@ info.Text = "Type Text: OFF"
 end)
 addStepper(destrP, "Text Size (stud per dot)", 0.5, 6, 0.5, TX.size, function(v) TX.size = v end)
 addLabel(destrP, "Type a word, press Spell It, and your orbiting parts line up as big pixel letters floating in front of you (distance = Orbit Distance, height = Orbit Height). Use | for a new line, e.g. HEH|HEH. A dot is one part, so Max Parts is raised for you (up to 400) and long text is thinned out evenly. Press Enter in the box to update live. Spare parts stack behind the letters.")
+-- v40.36 DRAW IT: paint on a canvas with your cursor / finger, then the parts form your drawing
+addHeader(destrP, "DRAW IT (parts form your drawing)")
+local GR, CP = 24, 10 -- 24x24 grid, 10px per cell
+local grid, cellF = {}, {}
+local DR = { erase = false, brush = 1, drawing = false, last = nil }
+local ON, OFFC = ACCENT, Color3.fromRGB(24, 24, 30)
+local hold = Instance.new("Frame")
+hold.Size = UDim2.new(1, -12, 0, GR * CP)
+hold.BackgroundTransparency = 1
+hold.Parent = destrP
+local canvas = Instance.new("Frame")
+canvas.Size = UDim2.fromOffset(GR * CP, GR * CP)
+canvas.AnchorPoint = Vector2.new(0.5, 0)
+canvas.Position = UDim2.new(0.5, 0, 0, 0)
+canvas.BackgroundColor3 = Color3.fromRGB(8, 8, 8)
+canvas.BorderSizePixel = 0
+canvas.Active = true
+canvas.Parent = hold
+block(canvas, 2)
+for r = 0, GR - 1 do
+for c = 0, GR - 1 do
+local f = Instance.new("Frame")
+f.Size = UDim2.fromOffset(CP - 1, CP - 1)
+f.Position = UDim2.fromOffset(c * CP, r * CP)
+f.BackgroundColor3 = OFFC
+f.BorderSizePixel = 0
+f.Parent = canvas
+cellF[r * GR + c] = f
+end
+end
+local function setCell(r, c, v)
+if r < 0 or r >= GR or c < 0 or c >= GR then return end
+local k = r * GR + c
+if (grid[k] or false) == v then return end
+grid[k] = v or nil
+cellF[k].BackgroundColor3 = v and ON or OFFC
+end
+local function stamp(r, c)
+local b = DR.brush
+local o = math.floor((b - 1) / 2)
+for dr = 0, b - 1 do
+for dc = 0, b - 1 do setCell(r - o + dr, c - o + dc, not DR.erase) end
+end
+end
+local function cellAt() -- cursor / finger position -> grid cell (UIScale and gui inset taken out, same maths as the menu's own mousePos)
+local loc = UIS:GetMouseLocation()
+local sg = canvas:FindFirstAncestorOfClass("ScreenGui")
+if sg and not sg.IgnoreGuiInset then loc = loc - game:GetService("GuiService"):GetGuiInset() end
+local rel = loc - canvas.AbsolutePosition
+local sz = canvas.AbsoluteSize
+if sz.X <= 0 or sz.Y <= 0 then return 0, 0 end
+return math.floor(rel.Y / sz.Y * GR), math.floor(rel.X / sz.X * GR)
+end
+local function paint()
+local r, c = cellAt()
+local l = DR.last
+if l then -- fill the gap between two frames so fast strokes stay solid lines
+local steps = math.max(math.abs(r - l[1]), math.abs(c - l[2]))
+for s = 1, steps do
+stamp(l[1] + math.floor((r - l[1]) * s / steps + 0.5), l[2] + math.floor((c - l[2]) * s / steps + 0.5))
+end
+if steps == 0 then stamp(r, c) end
+else
+stamp(r, c)
+end
+DR.last = { r, c }
+end
+local function isPress(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+canvas.InputBegan:Connect(function(i)
+if isPress(i) then
+DR.drawing, DR.last = true, nil
+pcall(function() destrP.ScrollingEnabled = false end) -- dragging on the canvas must not scroll the page
+paint()
+end
+end)
+local dcMove = UIS.InputChanged:Connect(function(i)
+if DR.drawing and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then paint() end
+end)
+local dcEnd = UIS.InputEnded:Connect(function(i)
+if DR.drawing and isPress(i) then
+DR.drawing, DR.last = false, nil
+pcall(function() destrP.ScrollingEnabled = true end)
+end
+end)
+table.insert(shutdownHooks, function() dcMove:Disconnect() dcEnd:Disconnect() end)
+local eraseBtn
+eraseBtn = addAction(destrP, "Tool: DRAW (tap = switch to Eraser)", function()
+DR.erase = not DR.erase
+eraseBtn.Text = DR.erase and "Tool: ERASER (tap = switch to Draw)" or "Tool: DRAW (tap = switch to Eraser)"
+end)
+addStepper(destrP, "Brush Size", 1, 4, 1, 1, function(v) DR.brush = v end)
+addAction(destrP, "Clear Canvas", function()
+for _, f in pairs(cellF) do f.BackgroundColor3 = OFFC end
+table.clear(grid)
+end)
+addAction(destrP, "Form Drawing! (parts make your art)", function()
+local cells = {}
+local mid = (GR - 1) / 2
+for r = 0, GR - 1 do
+for c = 0, GR - 1 do
+if grid[r * GR + c] then table.insert(cells, { c - mid, mid - r }) end
+end
+end
+if #cells == 0 then info.Text = "Draw something on the canvas first" return end
+TX.cells = cells
+TX.on = true
+if not orbitToggle.on then orbitToggle.set(true) end
+if OR.max < #cells then OR.max = math.min(400, #cells) end
+info.Text = "Drawing: ON - " .. #cells .. " dots, " .. #orbiting .. " parts grabbed (Max Parts " .. OR.max .. ")"
+end)
+addLabel(destrP, "Hold the mouse (or your finger) on the canvas and paint, same stroke feel on PC and mobile. Form Drawing sends your art to the parts, in front of you at Orbit Distance, sized by Text Size. Redraw and press Form again to change it live. Type Text OFF (above) goes back to normal orbit modes.")
 end
 addHeader(destrP, "LAUNCH PART")
 local launchLbl = addLabel(destrP, "Launch: OFF")
@@ -30380,7 +30491,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.35")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.36")
+addLabel(page, "V40.36: Destructive Fun now has DRAW IT. Paint on a canvas inside the menu with your cursor (or finger on mobile), with a brush size, eraser and clear button, then press Form Drawing and your orbiting parts arrange themselves into your drawing in front of you. The page no longer scrolls while you draw.")
 addLabel(page, "V40.35: Destructive Fun now has TYPE TEXT. Type a word (use | for a new line), press Spell It, and your orbiting parts line up as big pixel letters in front of you. It turns Part Orbit on for you, raises Max Parts to fit the text, and has a Text Size stepper plus an OFF button to go back to the normal orbit modes.")
 addLabel(page, "V40.34: Strongest Battlegrounds timeline engine tuned. The game now gets a full second to start its own animation before a move is treated as refused (cooldown / stun / ragdoll: nothing plays and the cooldown is given back); each animation can only be claimed by one move, the earliest one wins. A mismatched animation no longer stretches the effects or cancels them by mistake. Every move now ignites the instant the real animation starts (ground ring, embers, whoosh), and big hits throw falling embers, a light flash and a second shock ring, with bloom, screen edges and speed lines on the biggest ones.")
 addLabel(page, "V40.33: Strongest Battlegrounds movesets now run on a TIMELINE ENGINE locked to the real abilities. Every effect is scheduled from the wiki timings (M1 startup frames, wind-ups, cutscene lengths, counter windows, real cooldowns) and the timeline is stretched to the length of the animation the game really plays when you press the move. If the game does not play a move (cooldown, stun, ragdoll) nothing plays and the cooldown is given back; if the real animation is cut short every effect of that move is removed on the spot. Charge orbs, beams, auras, counter stances and hum sounds last exactly from their start to their release; counters (Death Counter, Split Second, Prey's Peril) only fire their payoff when you are really hit. Move names and order now match the game for every character, and the Deadly Ninja set was rebuilt on the real moves.")
