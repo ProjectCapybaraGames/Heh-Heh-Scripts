@@ -4,7 +4,7 @@
 -- Every copy running an older version then shows "New update available".
 -- ============================================================
 local HH_UPDATE = {
-version = "40.36", -- << CHANGE THIS to the new version number (e.g. "39.01")
+version = "40.37", -- << CHANGE THIS to the new version number (e.g. "39.01")
 interval = 15, -- seconds between checks
 host = "raw.githubusercontent." .. "com",
 path = "/ProjectCapybaraGames/Heh-Heh-Scripts/main/HehHehMenu_v40_00_BOUNDLESS.txt",
@@ -7011,7 +7011,7 @@ if not r then return end
 params.FilterDescendantsInstances = { activeChar(), player.Character }
 params.MaxParts = math.clamp(OR.max * 8, 500, 2000) -- v40.05b: with a high Max Parts the 500-part cap could return only anchored map parts
 local found = workspace:GetPartBoundsInRadius(r.Position, OR.range * (OR.turbo and 2 or 1), params)
-local grabbed, cap = 0, (OR.turbo and 24 or 10) -- v40.05: only a few new parts per scan, so adding lots of parts never causes a frame spike
+local grabbed, cap = 0, ((OR.turbo or (OR.tx and OR.tx.on)) and 24 or 10) -- v40.37: text / drawings need lots of parts, so they grab at turbo speed -- v40.05: only a few new parts per scan, so adding lots of parts never causes a frame spike
 local cand, seen, nowc = {}, {}, os.clock() -- v40.07: collect loose parts, grab the NEAREST first (far parts used to fly in across the whole map)
 for _, p in ipairs(found) do
 local root = p.AssemblyRootPart
@@ -7204,7 +7204,7 @@ local cells = TX.cells
 local nc = #cells
 local ci = nc > n and (((i - 1) * nc) // n + 1) or ((i - 1) % nc + 1) -- more letters than parts: sample evenly so it stays readable
 local c = cells[ci]
-local s = TX.size
+local s = (TX.src == "draw") and (TX.dw / 24) or TX.size -- v40.37: drawings are sized by Drawing Width (studs), text by Text Size
 pos = center + fwd * D + rgt * (c[1] * s) + Vector3.yAxis * (c[2] * s)
 if nc < n then pos = pos + fwd * (((i - 1) // nc) * s * 0.6) end -- spare parts stack behind the letters for thickness
 elseif mode == 1 then -- Flat Circle
@@ -8220,7 +8220,7 @@ addStepper(destrP, "Orbit Distance", 5, 150, 5, OR.dist, function(v) OR.dist = v
 addStepper(destrP, "Orbit Speed", 0.5, 20, 0.5, OR.speed, function(v) OR.speed = v end)
 addStepper(destrP, "Orbit Height", -20, 40, 2, OR.height, function(v) OR.height = v end)
 addStepper(destrP, "Grab Range", 20, 600, 20, OR.range, function(v) OR.range = v end)
-addStepper(destrP, "Max Parts", 10, 400, 10, OR.max, function(v) OR.max = v end)
+addStepper(destrP, "Max Parts", 10, 1000, 10, OR.max, function(v) OR.max = v end)
 addStepper(destrP, "Orbit Tilt (deg)", -90, 90, 15, OR.tilt, function(v) OR.tilt = v end)
 addStepper(destrP, "Orbit Wobble", 0, 10, 1, OR.wobble, function(v) OR.wobble = v end)
 addToggle(destrP, "Orbit Boomerang (parts fly out and back)", function() OR.boom = true end, function() OR.boom = false end)
@@ -8290,7 +8290,7 @@ refreshMode()
 opBtn.Text = "Orbit Preset: " .. p[1] .. " (tap to change)"
 end)
 do -- v40.35 TYPE TEXT: type a message and the orbiting parts arrange themselves into it
-local TX = { on = false, size = 1, text = "HEH HEH", cells = {} }
+local TX = { on = false, size = 1, text = "HEH HEH", cells = {}, src = "text", wrap = 14, dw = 30 } -- v40.37: wrap = letters per line, dw = drawing width in studs
 OR.tx = TX
 local G = { -- 5x7 pixel font, one string per row, 1 = a part goes here
 A = "01110 10001 10001 11111 10001 10001 10001", B = "11110 10001 10001 11110 10001 10001 11110",
@@ -8317,9 +8317,26 @@ Y = "10001 10001 01010 00100 00100 00100 00100", Z = "11111 00001 00010 00100 01
 ["+"] = "00000 00100 00100 11111 00100 00100 00000", ["="] = "00000 00000 11111 00000 11111 00000 00000",
 ["/"] = "00001 00010 00010 00100 01000 01000 10000", ["*"] = "01010 11111 11111 11111 01110 00100 00000", -- * = heart
 }
+local function wrapLine(ln, w) -- v40.37: long text word-wraps at TX.wrap letters per line (words longer than a line are cut)
+local out, cur = {}, ""
+for word in string.gmatch(ln, "%S+") do
+while #word > w do
+if cur ~= "" then table.insert(out, cur) cur = "" end
+table.insert(out, word:sub(1, w))
+word = word:sub(w + 1)
+end
+if cur == "" then cur = word
+elseif #cur + 1 + #word <= w then cur = cur .. " " .. word
+else table.insert(out, cur) cur = word end
+end
+if cur ~= "" or #out == 0 then table.insert(out, cur) end
+return out
+end
 local function rebuild()
 local lines = {}
-for ln in string.gmatch(string.upper(TX.text) .. "|", "([^|]*)|") do table.insert(lines, ln) end
+for ln in string.gmatch(string.upper(TX.text) .. "|", "([^|]*)|") do
+for _, w in ipairs(wrapLine(ln, math.max(1, TX.wrap))) do table.insert(lines, w) end
+end
 local maxW = 1
 for _, ln in ipairs(lines) do maxW = math.max(maxW, #ln * 6 - 1) end
 local cells = {}
@@ -8343,62 +8360,114 @@ end
 TX.cells = cells
 return #cells
 end
-local tbox = makeBox(destrP, "Type here (use | for a new line)")
+local tbox = makeBox(destrP, "Type as much as you want here")
+tbox.Size = UDim2.new(1, -12, 0, 96) -- v40.37: big multi-line box, long text no longer gets cut off
+tbox.MultiLine = true
+tbox.TextWrapped = true
+tbox.TextTruncate = Enum.TextTruncate.None
+tbox.TextYAlignment = Enum.TextYAlignment.Top
+tbox.ClearTextOnFocus = false
 tbox.Text = TX.text
 local info = addLabel(destrP, "Type Text: OFF")
 local function apply()
-TX.text = tbox.Text ~= "" and tbox.Text or "HEH HEH"
+local raw = tbox.Text:gsub("[\r\n]+", "|")
+TX.text = raw ~= "" and raw or "HEH HEH"
+TX.src = "text"
 local nc = rebuild()
 if nc == 0 then info.Text = "Type Text: nothing to draw (letters, numbers and . , ! ? - : + = / * only)" return end
 TX.on = true
 if not orbitToggle.on then orbitToggle.set(true) end
-if OR.max < nc then OR.max = math.min(400, nc) end -- enough parts to fill every dot of the text
+if OR.max < nc then OR.max = math.min(1000, nc) end -- enough parts to fill every dot of the text (long text beyond 1000 dots is thinned out evenly)
 info.Text = "Type Text: ON - " .. nc .. " dots, " .. #orbiting .. " parts grabbed (Max Parts " .. OR.max .. ")"
 end
 addAction(destrP, "Spell It! (parts form your text)", apply)
-tbox.FocusLost:Connect(function(enter) if enter and TX.on then apply() end end)
+tbox.FocusLost:Connect(function() if TX.on and TX.src == "text" then apply() end end) -- clicking out of the box updates the text live
+addStepper(destrP, "Letters Per Line (auto wrap)", 4, 60, 1, TX.wrap, function(v) TX.wrap = v if TX.on and TX.src == "text" then apply() end end)
 addAction(destrP, "Type Text OFF (back to orbit mode)", function()
 TX.on = false
 info.Text = "Type Text: OFF"
 end)
 addStepper(destrP, "Text Size (stud per dot)", 0.5, 6, 0.5, TX.size, function(v) TX.size = v end)
-addLabel(destrP, "Type a word, press Spell It, and your orbiting parts line up as big pixel letters floating in front of you (distance = Orbit Distance, height = Orbit Height). Use | for a new line, e.g. HEH|HEH. A dot is one part, so Max Parts is raised for you (up to 400) and long text is thinned out evenly. Press Enter in the box to update live. Spare parts stack behind the letters.")
--- v40.36 DRAW IT: paint on a canvas with your cursor / finger, then the parts form your drawing
+addLabel(destrP, "Type a word, press Spell It, and your orbiting parts line up as big pixel letters floating in front of you (distance = Orbit Distance, height = Orbit Height). The box takes as much text as you want and word-wraps it at Letters Per Line (press Enter for a new line too). A dot is one part, so Max Parts is raised for you (up to 1000) and anything bigger is thinned out evenly, so for long text lower the Text Size or raise Grab Range so enough loose parts are near you. Click out of the box to update live. Spare parts stack behind the letters.")
+-- v40.37 DRAW IT: resolution 1x to 8x (24 to 192 pixels wide), adjustable canvas size, paint with cursor / finger, parts form your drawing
 addHeader(destrP, "DRAW IT (parts form your drawing)")
-local GR, CP = 24, 10 -- 24x24 grid, 10px per cell
-local grid, cellF = {}, {}
-local DR = { erase = false, brush = 1, drawing = false, last = nil }
-local ON, OFFC = ACCENT, Color3.fromRGB(24, 24, 30)
+local BASE = 24 -- 1x resolution = 24x24 pixels, 8x = 192x192
+local DR = { erase = false, brush = 1, drawing = false, last = nil, res = 1, gr = BASE, px = 240, lit = 0 }
+local grid = {} -- grid[r * gr + c] = the lit pixel's Frame (only lit pixels exist, so 192x192 stays cheap)
+local MAXLIT = 6000
 local hold = Instance.new("Frame")
-hold.Size = UDim2.new(1, -12, 0, GR * CP)
+hold.Size = UDim2.new(1, -12, 0, DR.px)
 hold.BackgroundTransparency = 1
 hold.Parent = destrP
 local canvas = Instance.new("Frame")
-canvas.Size = UDim2.fromOffset(GR * CP, GR * CP)
+canvas.Size = UDim2.fromOffset(DR.px, DR.px)
 canvas.AnchorPoint = Vector2.new(0.5, 0)
 canvas.Position = UDim2.new(0.5, 0, 0, 0)
 canvas.BackgroundColor3 = Color3.fromRGB(8, 8, 8)
 canvas.BorderSizePixel = 0
 canvas.Active = true
+canvas.ClipsDescendants = true
 canvas.Parent = hold
 block(canvas, 2)
-for r = 0, GR - 1 do
-for c = 0, GR - 1 do
-local f = Instance.new("Frame")
-f.Size = UDim2.fromOffset(CP - 1, CP - 1)
-f.Position = UDim2.fromOffset(c * CP, r * CP)
-f.BackgroundColor3 = OFFC
-f.BorderSizePixel = 0
-f.Parent = canvas
-cellF[r * GR + c] = f
+local lines = {}
+local function drawLines() -- faint pixel grid, only while the resolution is low enough to see it
+for _, l in ipairs(lines) do l:Destroy() end
+table.clear(lines)
+if DR.gr > 72 then return end
+for k = 0, DR.gr do
+for v = 1, 2 do
+local l = Instance.new("Frame")
+l.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+l.BorderSizePixel = 0
+l.Size = v == 1 and UDim2.new(0, 1, 1, 0) or UDim2.new(1, 0, 0, 1)
+l.Position = v == 1 and UDim2.new(k / DR.gr, 0, 0, 0) or UDim2.new(0, 0, k / DR.gr, 0)
+l.Parent = canvas
+table.insert(lines, l)
 end
+end
+end
+local function uiScale() -- every UIScale above the canvas (menu auto scale)
+local sc, a = 1, canvas.Parent
+while a and not a:IsA("LayerCollector") do
+local k = a:FindFirstChildOfClass("UIScale")
+if k and k.Scale > 0 then sc = sc * k.Scale end
+a = a.Parent
+end
+return sc
+end
+local function applySize() -- canvas is never wider than the menu page
+local w = hold.AbsoluteSize.X / uiScale()
+local px = DR.px
+if w >= 60 then px = math.min(px, math.floor(w)) end
+hold.Size = UDim2.new(1, -12, 0, px)
+canvas.Size = UDim2.fromOffset(px, px)
+end
+hold:GetPropertyChangedSignal("AbsoluteSize"):Connect(applySize)
+local function clearCanvas()
+for _, f in pairs(grid) do f:Destroy() end
+table.clear(grid)
+DR.lit = 0
 end
 local function setCell(r, c, v)
-if r < 0 or r >= GR or c < 0 or c >= GR then return end
-local k = r * GR + c
-if (grid[k] or false) == v then return end
-grid[k] = v or nil
-cellF[k].BackgroundColor3 = v and ON or OFFC
+local gr = DR.gr
+if r < 0 or r >= gr or c < 0 or c >= gr then return end
+local k = r * gr + c
+local f = grid[k]
+if v and not f then
+if DR.lit >= MAXLIT then return end
+f = Instance.new("Frame")
+f.Size = UDim2.fromScale(1 / gr, 1 / gr)
+f.Position = UDim2.fromScale(c / gr, r / gr)
+f.BackgroundColor3 = ACCENT
+f.BorderSizePixel = 0
+f.Parent = canvas
+grid[k] = f
+DR.lit = DR.lit + 1
+elseif not v and f then
+f:Destroy()
+grid[k] = nil
+DR.lit = DR.lit - 1
+end
 end
 local function stamp(r, c)
 local b = DR.brush
@@ -8407,14 +8476,14 @@ for dr = 0, b - 1 do
 for dc = 0, b - 1 do setCell(r - o + dr, c - o + dc, not DR.erase) end
 end
 end
-local function cellAt() -- cursor / finger position -> grid cell (UIScale and gui inset taken out, same maths as the menu's own mousePos)
+local function cellAt() -- cursor / finger position -> pixel (UIScale and gui inset taken out, same maths as the menu's own mousePos)
 local loc = UIS:GetMouseLocation()
 local sg = canvas:FindFirstAncestorOfClass("ScreenGui")
 if sg and not sg.IgnoreGuiInset then loc = loc - game:GetService("GuiService"):GetGuiInset() end
 local rel = loc - canvas.AbsolutePosition
 local sz = canvas.AbsoluteSize
 if sz.X <= 0 or sz.Y <= 0 then return 0, 0 end
-return math.floor(rel.Y / sz.Y * GR), math.floor(rel.X / sz.X * GR)
+return math.floor(rel.Y / sz.Y * DR.gr), math.floor(rel.X / sz.X * DR.gr)
 end
 local function paint()
 local r, c = cellAt()
@@ -8448,32 +8517,40 @@ pcall(function() destrP.ScrollingEnabled = true end)
 end
 end)
 table.insert(shutdownHooks, function() dcMove:Disconnect() dcEnd:Disconnect() end)
+drawLines()
+task.defer(applySize)
 local eraseBtn
 eraseBtn = addAction(destrP, "Tool: DRAW (tap = switch to Eraser)", function()
 DR.erase = not DR.erase
 eraseBtn.Text = DR.erase and "Tool: ERASER (tap = switch to Draw)" or "Tool: DRAW (tap = switch to Eraser)"
 end)
-addStepper(destrP, "Brush Size", 1, 4, 1, 1, function(v) DR.brush = v end)
-addAction(destrP, "Clear Canvas", function()
-for _, f in pairs(cellF) do f.BackgroundColor3 = OFFC end
-table.clear(grid)
+addStepper(destrP, "Canvas Resolution (x24 pixels, 8 = 192x192)", 1, 8, 1, 1, function(v)
+if v == DR.res then return end
+DR.res, DR.gr = v, BASE * v
+clearCanvas() -- a different pixel grid cannot reuse the old drawing
+drawLines()
 end)
+addStepper(destrP, "Canvas Size (px)", 160, 480, 40, DR.px, function(v) DR.px = v applySize() end)
+addStepper(destrP, "Brush Size (pixels)", 1, 16, 1, 1, function(v) DR.brush = v end)
+addStepper(destrP, "Drawing Width (studs)", 10, 300, 10, TX.dw, function(v) TX.dw = v end)
+addAction(destrP, "Clear Canvas", clearCanvas)
 addAction(destrP, "Form Drawing! (parts make your art)", function()
 local cells = {}
-local mid = (GR - 1) / 2
-for r = 0, GR - 1 do
-for c = 0, GR - 1 do
-if grid[r * GR + c] then table.insert(cells, { c - mid, mid - r }) end
-end
+local gr = DR.gr
+local mid, unit = (gr - 1) / 2, BASE / gr -- always laid out as 24 units wide, so any resolution gives the same size
+for k in pairs(grid) do
+local r, c = k // gr, k % gr
+table.insert(cells, { (c - mid) * unit, (mid - r) * unit })
 end
 if #cells == 0 then info.Text = "Draw something on the canvas first" return end
 TX.cells = cells
+TX.src = "draw"
 TX.on = true
 if not orbitToggle.on then orbitToggle.set(true) end
-if OR.max < #cells then OR.max = math.min(400, #cells) end
-info.Text = "Drawing: ON - " .. #cells .. " dots, " .. #orbiting .. " parts grabbed (Max Parts " .. OR.max .. ")"
+if OR.max < #cells then OR.max = math.min(1000, #cells) end
+info.Text = "Drawing: ON - " .. #cells .. " pixels, " .. #orbiting .. " parts grabbed (Max Parts " .. OR.max .. ")"
 end)
-addLabel(destrP, "Hold the mouse (or your finger) on the canvas and paint, same stroke feel on PC and mobile. Form Drawing sends your art to the parts, in front of you at Orbit Distance, sized by Text Size. Redraw and press Form again to change it live. Type Text OFF (above) goes back to normal orbit modes.")
+addLabel(destrP, "Hold the mouse (or your finger) on the canvas and paint. Canvas Resolution goes from 1x (24x24 pixels) up to 8x (192x192) for fine detail, and changing it clears the canvas. Canvas Size is just how big the canvas looks in the menu, Drawing Width is how wide the drawing is in the world (studs). Form Drawing sends your art to the parts in front of you at Orbit Distance, and a detailed drawing has more pixels than parts, so raise Max Parts / Grab Range or lower the resolution for a solid picture. Redraw and press Form again to change it live. Type Text OFF (above) goes back to normal orbit modes.")
 end
 addHeader(destrP, "LAUNCH PART")
 local launchLbl = addLabel(destrP, "Launch: OFF")
@@ -30491,7 +30568,8 @@ end
 ;(function() -- v37.74 UPDATE LOG tab
 local page = MOB.logP
 if not page then return end
-addHeader(page, "Heh Heh Menu — BOUNDLESS V40.36")
+addHeader(page, "Heh Heh Menu — BOUNDLESS V40.37")
+addLabel(page, "V40.37: Type Text now takes long text (big multi-line box, auto word-wrap with a Letters Per Line slider, Max Parts up to 1000, and parts are grabbed faster while text or a drawing is active). Draw It now has Canvas Resolution from 1x (24x24) up to 8x (192x192 pixels), a Canvas Size slider, Brush Size up to 16, and a Drawing Width (studs) slider for how big the drawing is in the world.")
 addLabel(page, "V40.36: Destructive Fun now has DRAW IT. Paint on a canvas inside the menu with your cursor (or finger on mobile), with a brush size, eraser and clear button, then press Form Drawing and your orbiting parts arrange themselves into your drawing in front of you. The page no longer scrolls while you draw.")
 addLabel(page, "V40.35: Destructive Fun now has TYPE TEXT. Type a word (use | for a new line), press Spell It, and your orbiting parts line up as big pixel letters in front of you. It turns Part Orbit on for you, raises Max Parts to fit the text, and has a Text Size stepper plus an OFF button to go back to the normal orbit modes.")
 addLabel(page, "V40.34: Strongest Battlegrounds timeline engine tuned. The game now gets a full second to start its own animation before a move is treated as refused (cooldown / stun / ragdoll: nothing plays and the cooldown is given back); each animation can only be claimed by one move, the earliest one wins. A mismatched animation no longer stretches the effects or cancels them by mistake. Every move now ignites the instant the real animation starts (ground ring, embers, whoosh), and big hits throw falling embers, a light flash and a second shock ring, with bloom, screen edges and speed lines on the biggest ones.")
